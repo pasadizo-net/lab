@@ -1,0 +1,40 @@
+{
+  "log": {"level": "warn"},
+  "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": {{.MixedPort}}}],
+  "outbounds": [
+    {
+      "type": "fallback",
+      "tag": "group",
+      "outbounds": ["hy2", "anytls"],
+      "url": "{{.TestURL}}",
+      "interval": "2s",
+      "timeout": "2s",
+      "stall_timeout": "3s",
+      "recover_after": 3
+    },
+    {
+      "type": "hysteria2",
+      "tag": "hy2",
+      "server": "{{index .Exits 0}}",
+      "server_port": {{.Port}},
+      "password": "{{.Password}}",
+      "obfs": {"type": "gecko", "password": "{{.ObfsPassword}}"},
+      "tls": {"enabled": true, "server_name": "{{.ServerName}}", "certificate_path": "{{.CAPath}}"}
+    },
+    {
+      "type": "anytls",
+      "tag": "anytls",
+      "server": "{{index .Exits 1}}",
+      "server_port": {{.Port}},
+      "password": "{{.Password}}",
+      "tls": {
+        "enabled": true,
+        "server_name": "{{.ServerName}}",
+        "certificate_path": "{{.CAPath}}",
+        "utls": {"enabled": true, "fingerprint": "chrome"},
+        "ech": {"enabled": true, "config_path": "{{.ECHConfigPath}}"}
+      }
+    }
+  ],
+  "route": {"final": "group"}
+}

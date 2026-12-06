@@ -1,0 +1,20 @@
+{
+  "log": {"level": "warn"},
+  "inbounds": [
+    {
+      "type": "anytls",
+      "tag": "anytls-in",
+      "listen": "{{index .Exits 0}}",
+      "listen_port": {{.Port}},
+      "users": [{"password": "{{.Password}}"}],
+      "tls": {
+        "enabled": true,
+        "server_name": "{{.ServerName}}",
+        "certificate_path": "{{.CertPath}}",
+        "key_path": "{{.KeyPath}}",
+        "ech": {"enabled": true, "key_path": "{{.ECHKeyPath}}"}
+      }
+    }
+  ],
+  "outbounds": [{"type": "direct", "tag": "direct"}]
+}
