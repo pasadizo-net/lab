@@ -1,0 +1,186 @@
+# Pasadizo Lab
+
+Pasadizo Lab puts [Pasadizo](https://github.com/pasadizo-net/pasadizo) behind an emulated Iranian line on one Linux machine and reports how each protocol fares. It builds three network namespaces (a client, a filter and a server), gives the line between them the delay, bursty loss and policer of a real Zi-tel line, runs a filter that acts as Iran's does (server-name blocking, the grey range, the REALITY-style mismatch cut, forged DNS, dropped or capped UDP, a shutdown allowlist), and measures a direct baseline and Pasadizo tunnels through it. Each run writes a Markdown report for a person and a JSON file for a machine, and `lab compare` shows what got better or worse between two runs.
+
+The lab answers questions such as "does this protocol still connect when QUIC is dropped?", "how fast does a fallback group move to the next exit?", "does any traffic leave the tunnel?" and "did this change make the tunnel slower on a lossy line?", on a laptop, in a minute, without a server abroad.
+
+## Safety
+
+A run changes nothing on the host. The lab re-executes itself in new user, network, mount and PID namespaces and builds everything inside them:
+
+- The default mode needs no privilege. The user namespace maps the caller to root inside the sandbox only; outside, the lab has the caller's rights and no more.
+- Before it builds anything, the lab checks that its network namespace holds nothing but a loopback, and refuses to go on otherwise. The hidden agent commands refuse to run outside the sandbox.
+- `/run` inside the sandbox is a private tmpfs. The run's certificates, ECH keys, passwords and Pasadizo configurations live there and vanish with the sandbox; only the reports are written to the output directory.
+- The lab is PID 1 of its PID namespace, so every process it starts dies with it, also on a crash or a `kill -9`.
+- The kernel may load modules on first use (`sch_netem`, `sch_tbf`, `act_police`, `cls_matchall`, `cls_u32`, `nft_queue`, `nfnetlink_queue`, `veth`). That loads code but changes no configuration of the host.
+
+Keep runs short on a machine that carries other work: the built-in checks transfer at most 16 MiB down and 8 MiB up per scenario and stop after 8 seconds.
+
+## Requirements
+
+- Linux with unprivileged user namespaces allowed (`sysctl kernel.unprivileged_userns_clone` is 1, or the distribution's equivalent), or root for `--root`.
+- `ip` (iproute2), `tc`, `nft`, `ethtool` and `sysctl` on `PATH`.
+- A Pasadizo binary, `pasadizo` on `PATH` by default.
+- Go 1.27 to build.
+
+## How to run
+
+```sh
+just build                       # or: go build -o lab ./cmd/lab
+./lab profiles                   # the built-in profiles
+./lab scenarios                  # the scenarios
+./lab run                        # zitel profile; direct, hy2-gecko and anytls-ech
+./lab run -p zitel -p quic-blocked -s direct -s hy2-gecko -s group-failover
+./lab run --profile-file my.toml -s anytls-ech
+./lab compare runs/<before>/run.json runs/<after>/run.json
+```
+
+`lab run` prints the path of each report. The flags:
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--profile`, `-p` | `zitel` | A built-in profile; repeat it to run several in turn. |
+| `--profile-file` | | A profile in a TOML file; it may extend a built-in profile. |
+| `--scenario`, `-s` | `direct`, `hy2-gecko`, `anytls-ech` | A scenario; repeat it for several. |
+| `--pasadizo` | `pasadizo` | The Pasadizo binary. |
+| `--out`, `-o` | `runs` | The directory for the reports. |
+| `--house` | | The client configuration of a real Pasadizo client, for the `house` scenario. |
+| `--house-outbound` | | Send the probe to this outbound or group of the house configuration instead of its route. |
+| `--root` | off | Run as real root, without a user namespace. |
+| `--verbose`, `-v` | off | Log every command the lab runs. |
+
+`lab compare --fail` exits with code 2 when anything got worse, for use in CI on a self-hosted runner.
+
+### What works without privilege
+
+Verified on Linux 7.3 with unprivileged user namespaces: creating namespaces with `ip netns` (after the private tmpfs on `/run`), veth pairs, `netem` with the Gilbert-Elliott loss model, `tc` ingress and `clsact` with `police` (matchall and u32 filters), `tbf`, an nftables `inet` table with `queue` verdicts, NFQUEUE with a user-space program and fwmark verdicts, a raw socket to inject resets and forged answers, `sysctl net.ipv4.ip_forward` and `ethtool -K` in the namespaces. Every profile and scenario runs in the default mode.
+
+`--root` exists for hosts that forbid unprivileged user namespaces. It skips the user namespace and keeps the others; it is not tested as often as the default mode.
+
+## Topology
+
+```text
+client (10.79.1.2) ── c0 ═ fc ── filter ── fs ═ s0 ── server (10.79.2.2)
+                       policer   NFQUEUE   delay and loss
+```
+
+The filter sits next to the client, as an ISP's filter does, so a forged DNS answer reaches the client in a few milliseconds while the real one crosses the long haul. The server namespace holds the "internet" on addresses of 198.18.0.0/15, the range RFC 2544 sets aside for benchmarks: eight exits (198.18.1.1 to .8), the web target (198.18.2.1), a "famous" site for the mismatch rule (198.18.3.1), the grey range (198.19.0.1) and the lab's resolver (198.18.2.53). Forged DNS answers point into 10.10.34.0/24, which the filter blackholes. Segmentation offloads are off on every veth, so the loss model drops real packets rather than 64 KiB super-packets.
+
+## Profiles
+
+A profile is a TOML document in `configs/profiles/`. One may extend another and change only what differs.
+
+| Profile | What it emulates |
+| --- | --- |
+| `clean` | No delay, no loss, no filter: a check of the lab itself. |
+| `zitel` | Zi-tel on a normal day: 83 ms to Europe, about 4 % loss in bursts, a 200 Mbit/s policer. No filter rules. |
+| `zitel-evening` | A bad evening: 95 ms, about 6 % loss in longer bursts, an 80 Mbit/s policer. |
+| `quic-blocked` | `zitel`, with UDP to any port but DNS dropped. |
+| `quic-capped` | `zitel`, with each UDP flow's upload capped at 1.5 Mbit/s. |
+| `sni-filter` | `zitel`, with a block list of server names and a grey range where any name outside an allowlist is cut after six packets. Names come from reassembled TCP hellos and decrypted QUIC Initials. |
+| `reality-mismatch` | `zitel`, where a TLS connection with a famous server name to an address that is not that site's ends with an EOF 170 ms after its SYN. |
+| `dns-forge` | `zitel`, where a plain DNS query for a filtered name is answered from 10.10.34.x within 2 ms. |
+| `fully-encrypted` | `zitel`, with the fully-encrypted heuristic China's filter used in 2023 on the first TCP payload. Off in every other profile: Iran has not been shown to use it. |
+| `shutdown-allowlist` | A shutdown: only DNS, and TLS on TCP 443 to an allowed name, pass. |
+| `zitel-filtered` | `zitel` with the server-name filter, the grey range, forged DNS and the mismatch rule together. |
+
+A profile file has these tables; any key left out keeps the parent's value:
+
+```toml
+extends = "zitel"
+description = "Zi-tel with QUIC dropped and a worse loss."
+
+[line]
+rtt = "90ms"
+
+# Gilbert-Elliott: p and r move between the good and the bad state.
+[line.loss]
+p = 0.02
+r = 0.25
+bad_loss = 0.70
+good_loss = 0.01
+
+[line.policer]
+up_mbit = 100
+down_mbit = 100
+burst_kb = 256
+
+[udp]
+mode = "drop"            # pass, drop or cap
+allowed_ports = [53]
+```
+
+The report names the profile after the file, without its extension. `lab profiles` lists the built-in profiles, and the files in `configs/profiles/` show every table (`sni`, `mismatch`, `dns`, `fully_encrypted`, `allowlist`).
+
+## Scenarios
+
+| Scenario | Kind | What runs |
+| --- | --- | --- |
+| `direct` | direct | No tunnel: the probe reaches the targets itself, so the filter sees every connection. The baseline. |
+| `hy2-gecko` | tunnel | Hysteria 2 with Gecko obfuscation. |
+| `hy2-salamander` | tunnel | Hysteria 2 with Salamander obfuscation. |
+| `hy2` | tunnel | Hysteria 2 without obfuscation, so its QUIC Initial and server name are readable. |
+| `anytls-ech` | tunnel | AnyTLS with a Chrome uTLS hello and ECH. |
+| `group-failover` | group | A fallback group of `hy2-gecko` on exit 1 and `anytls-ech` on exit 2; exit 1 is cut during the run. |
+| `house` | house | A real client configuration (`--house`) with its exits moved into the lab; its first exit is cut during the run. |
+
+In a tunnel scenario, a Pasadizo server runs in the server namespace and a Pasadizo client in the client namespace; the probe goes through the client's mixed inbound. The example configurations are in `configs/scenarios/`; the certificates, the ECH key pair and the passwords are made for each run.
+
+The `house` scenario reads the configuration at run time from the path given and never stores it. It points every Hysteria 2, AnyTLS, Trojan and Shadowsocks outbound at a lab exit, builds a matching server from the outbound's own password and TLS settings with a new certificate and new ECH keys, replaces outbounds it cannot stand up with a stub that always fails (so the groups that name them still load), drops rule sets and settings that need the real host (interfaces, bind addresses, `experimental`), and reports what it changed.
+
+Each scenario runs these checks:
+
+| Check | What it does |
+| --- | --- |
+| `echo` | 64 random bytes to a TCP echo server and back. |
+| `https` | A GET of a small page over TLS. |
+| `download` | A 16 MiB download, stopped after 8 seconds. |
+| `upload` | An 8 MiB upload, stopped after 8 seconds. |
+| `sni-blocked` | TLS with a blocked server name. |
+| `sni-grey` | TLS to the grey range with a name outside its allowlist. |
+| `sni-grey-allowed` | TLS to the grey range with an allowed name. |
+| `sni-mismatch` | TLS with a famous name to another address, held open for a second. |
+| `dns-forged` | A plain DNS query for a blocked name (direct only). |
+| failover | In `group-failover` and `house`: a request every 250 ms for 16 seconds, with the first exit cut after 5. |
+
+## Reading the report
+
+`report.md` starts with the line and the filter rules, then a summary with one row per scenario:
+
+- **Connect** is the time to the TCP connection, or to the proxy's answer to CONNECT in a tunnel. **HTTPS TTFB** is the time to the first byte of the answer.
+- **Download** and **upload** are in Mbit/s, measured from the first byte; an outcome word (`timeout`, `reset`, `eof`, `error`) stands in for a rate that could not be measured.
+- **Stalls** counts gaps of more than 500 ms in a transfer.
+- **Checks as expected** compares each outcome with what the profile should do to it. Without a tunnel, a blocked name should time out (or reset, if the profile resets), a grey name should be cut, a mismatched one should end in `eof` and a forged DNS answer should be `forged`. Through a tunnel every check should succeed: the filter should see nothing it can act on.
+- **Left the tunnel** counts new flows from the client to any address but the exits while a tunnel ran. Anything above zero means traffic went `direct`.
+- **Failover** is the time from the cut to the start of the first request that succeeded after the last failure, or `never` when the group did not recover before the watch ended.
+
+Then each scenario has a table of its checks, with the error of every check that failed, and the filter's section lists what it saw: the TLS and QUIC hellos with their server name and JA4, and every rule it applied. The last section prints the commands that built the topology, so the run can be repeated by hand.
+
+`run.json` holds the same data, including every failover sample. `lab compare` reads two of them and reports, scenario by scenario, rates that fell and times that rose by more than 20 %, outcomes that changed and flows that left the tunnel.
+
+## Limits
+
+- IPv4 only.
+- The probe speaks HTTP/1.1 over TCP; there is no HTTP/3 target. QUIC is exercised by the Hysteria 2 tunnels, not by the probe.
+- Jitter is zero in the built-in profiles, because netem reorders packets when it adds jitter, which a real line does far less.
+- The namespaces use the kernel's default TCP congestion control, which the report does not record yet.
+- The filter is a model of what is known about Iran's filter, not a copy of it. The fully-encrypted rule follows the published description of the 2023 Chinese heuristic and is deterministic for a given payload.
+- The house rewrite cannot stand up VLESS with REALITY, WireGuard endpoints, or outbounds bound to the host's interfaces; they become stubs. Rule sets and geo rules are dropped, so the route follows the configuration's groups and its final outbound only.
+- One run uses one machine's CPU for both ends and the filter; on a slow machine the line rate, not the protocol, can be the limit.
+- The unit tests run in CI; the end-to-end runs need namespaces and a Pasadizo binary and run by hand (`just smoke`).
+
+## Development
+
+```sh
+just test    # unit tests with the race detector
+just lint    # golangci-lint
+just smoke   # a short run of the zitel profile with direct and hy2-gecko
+```
+
+The pure logic (packet, TLS and QUIC parsing, the filter's decisions, profiles, scenarios, reports) is in `internal/domain` and is tested with fixtures, among them a split TLS hello and a real QUIC Initial. The namespaces, the queue, the processes and the probe are in `internal/infra`.
+
+## License
+
+GPL-3.0; see `LICENSE`.
+
+Not affiliated with sing-box.
