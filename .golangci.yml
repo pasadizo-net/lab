@@ -25,6 +25,9 @@ linters:
       # option structs are designed around their zero values.
       ignore-patterns:
         - '^net/http\..*$'
+        - '^net/http/httptrace\..*$'
+        - '^log/slog\..*$'
+        - '^encoding/pem\..*$'
         - '^net\..*$'
         - '^crypto/tls\..*$'
         - '^crypto/x509\..*$'
