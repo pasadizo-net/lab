@@ -77,7 +77,7 @@ type Scenario struct {
 	Kind        scenario.Kind `json:"kind"`
 	Checks      []Check       `json:"checks"`
 	Failover    *Failover     `json:"failover,omitzero"`
-	// Leaked counts packets from the client to any address but the exits
+	// Leaked counts new flows from the client to any address but the exits
 	// during a tunnel scenario: traffic that left the tunnel. Nil for the
 	// direct baseline.
 	Leaked *uint64 `json:"leaked,omitzero"`
@@ -276,7 +276,7 @@ func writeSummaryRow(b *strings.Builder, s Scenario) {
 
 	leaked := "–"
 	if s.Leaked != nil {
-		leaked = fmt.Sprintf("%d packets", *s.Leaked)
+		leaked = fmt.Sprintf("%d flows", *s.Leaked)
 	}
 
 	failover := "–"
@@ -342,17 +342,17 @@ func writeScenario(b *strings.Builder, s Scenario) {
 		fmt.Fprintf(b, "\nExit %s was cut %.1f s into the watch. ", f.Exit, f.CutAtMS/msPerSecond)
 
 		if f.Recovered {
-			fmt.Fprintf(b, "The first request that started after the cut and succeeded started %.1f s after it.",
-				f.RecoveryMS/msPerSecond)
+			fmt.Fprintf(b, "The group carried traffic again for good %.1f s after the cut "+
+				"(the first request after the last failure started then).", f.RecoveryMS/msPerSecond)
 		} else {
-			b.WriteString("No request succeeded after the cut.")
+			b.WriteString("No request succeeded after the last failure before the watch ended.")
 		}
 
 		fmt.Fprintf(b, " %d of %d requests failed.\n", f.Failed, f.Requests)
 	}
 
 	if s.Leaked != nil {
-		fmt.Fprintf(b, "\nPackets from the client to anything but an exit: %d.\n", *s.Leaked)
+		fmt.Fprintf(b, "\nNew flows from the client to anything but an exit: %d.\n", *s.Leaked)
 	}
 }
 

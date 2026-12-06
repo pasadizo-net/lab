@@ -233,8 +233,10 @@ func mbit(v float64) string {
 // the program persists a decision by repeating the packet with an fwmark,
 // which the ruleset copies into the conntrack mark (see filter.Mark).
 //
-// The leaked counter counts packets from the client to any address but the
-// exits: in a Pasadizo scenario such a packet left the tunnel ("direct").
+// The leaked counter counts new flows from the client to any address but the
+// exits: in a Pasadizo scenario such a flow left the tunnel ("direct"). Only
+// new flows count, so the last packets of a connection an earlier scenario
+// opened do not.
 // The cut chain is where a scenario drops an exit to force a failover.
 func (p Plan) Ruleset() string {
 	exits := make([]string, len(p.Exits))
@@ -252,7 +254,7 @@ func (p Plan) Ruleset() string {
 	chain forward {
 		type filter hook forward priority filter; policy accept;
 		jump cut
-		ip saddr %[1]s ip daddr != { %[2]s } counter name leaked
+		ip saddr %[1]s ip daddr != { %[2]s } ct state new counter name leaked
 		meta mark != 0 ct mark set meta mark
 		ct mark %#[3]x drop
 		meta mark != 0 accept
