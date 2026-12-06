@@ -1,0 +1,20 @@
+description = "Zi-tel on a normal day: about 83 ms to Europe, about 4 % loss in bursts, the contract's 200 Mbit/s policer. No filter rules."
+
+[line]
+rtt = "83ms"
+# netem reorders packets when jitter is set, which a real line rarely does,
+# so the built-in profiles leave it at zero.
+jitter = "0ms"
+
+# Gilbert-Elliott: about 5 % of the time in the bad state, bursts of about
+# three packets, 70 % loss there and 0.5 % in the good state: 4.0 % overall.
+[line.loss]
+p = 0.0159
+r = 0.30
+bad_loss = 0.70
+good_loss = 0.005
+
+[line.policer]
+up_mbit = 200
+down_mbit = 200
+burst_kb = 256

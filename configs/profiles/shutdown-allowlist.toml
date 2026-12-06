@@ -1,0 +1,6 @@
+extends = "zitel"
+description = "A shutdown: only DNS, and TCP 443 with TLS to an allowed name, pass. No protocol over the normal internet survived the real ones; this checks that a client falls back cleanly, not that a protocol gets through."
+
+[allowlist]
+enabled = true
+names = ["www.allowed.example", "cdn-allowed.example"]

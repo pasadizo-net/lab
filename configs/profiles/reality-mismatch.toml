@@ -1,0 +1,10 @@
+extends = "zitel"
+description = "The Zi-tel line with the REALITY-style rule: a TLS connection whose server name belongs to known ranges but goes elsewhere ends with an EOF 170 ms after its SYN, as the old reality exit did from Zi-tel on 2026-11-06."
+
+[mismatch]
+enabled = true
+eof_after = "170ms"
+
+[[mismatch.names]]
+name = "www.famous.example"
+ranges = ["198.18.3.0/24"]

@@ -1,0 +1,9 @@
+extends = "zitel"
+description = "The Zi-tel line with a server-name filter: blocked names are cut, and on the grey range any name outside the allowlist is cut after six packets. Names are read from reassembled TCP hellos and from QUIC Initials."
+
+[sni]
+block = ["blocked.example"]
+grey_ranges = ["198.19.0.0/24"]
+allow = ["cdn-allowed.example"]
+grey_packets = 6
+action = "drop"

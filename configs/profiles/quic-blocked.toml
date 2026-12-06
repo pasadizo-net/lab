@@ -1,0 +1,6 @@
+extends = "zitel"
+description = "The Zi-tel line, with UDP to any port but DNS dropped, as most Iranian ISPs have done to QUIC and unknown UDP since June 2025."
+
+[udp]
+mode = "drop"
+allowed_ports = [53]

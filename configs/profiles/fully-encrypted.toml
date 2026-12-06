@@ -1,0 +1,6 @@
+extends = "zitel"
+description = "The Zi-tel line with the 2023 fully-encrypted heuristic of China's filter on the first TCP payload. Iran has not been shown to use it; this tests how each protocol's first packet looks."
+
+[fully_encrypted]
+enabled = true
+probability = 1.0

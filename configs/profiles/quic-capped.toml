@@ -1,0 +1,7 @@
+extends = "zitel"
+description = "The Zi-tel line, with the upload of each UDP flow to any port but DNS capped at 1.5 Mbit/s."
+
+[udp]
+mode = "cap"
+cap_kbit = 1500
+allowed_ports = [53]

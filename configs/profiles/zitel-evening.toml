@@ -1,0 +1,18 @@
+extends = "zitel"
+description = "Zi-tel on a bad evening: more delay, about 6 % loss in longer bursts, and the policer at 80 Mbit/s."
+
+[line]
+rtt = "95ms"
+# netem reorders packets when jitter is set, which a real line rarely does,
+# so the built-in profiles leave it at zero.
+jitter = "0ms"
+
+[line.loss]
+p = 0.020
+r = 0.25
+bad_loss = 0.70
+good_loss = 0.010
+
+[line.policer]
+up_mbit = 80
+down_mbit = 80

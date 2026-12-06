@@ -1,0 +1,17 @@
+extends = "zitel"
+description = "The Zi-tel line with the filter of an ordinary day: the server-name filter with its grey range, forged DNS and the REALITY-style rule together."
+
+[sni]
+block = ["blocked.example"]
+grey_ranges = ["198.19.0.0/24"]
+allow = ["cdn-allowed.example"]
+
+[dns]
+forge = true
+
+[mismatch]
+enabled = true
+
+[[mismatch.names]]
+name = "www.famous.example"
+ranges = ["198.18.3.0/24"]

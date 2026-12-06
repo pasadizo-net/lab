@@ -1,0 +1,9 @@
+extends = "zitel"
+description = "The Zi-tel line with forged plain DNS: a query for a filtered name to any resolver is answered from 10.10.34.x within about 2 ms, before the real answer."
+
+[sni]
+block = ["blocked.example"]
+
+[dns]
+forge = true
+delay = "2ms"
