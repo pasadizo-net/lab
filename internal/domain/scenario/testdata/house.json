@@ -1,0 +1,40 @@
+{
+  "log": {"level": "info"},
+  "dns": {"servers": [{"type": "local", "tag": "dns-local"}, {"type": "https", "tag": "dns-remote", "server": "192.0.2.53", "detour": "proxy"}], "final": "dns-remote"},
+  "inbounds": [
+    {"type": "tun", "tag": "tun-in", "address": ["172.19.0.1/30"], "auto_route": true},
+    {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}
+  ],
+  "outbounds": [
+    {"type": "selector", "tag": "proxy", "outbounds": ["auto", "hy2-a", "anytls-a", "anytls-b", "starlink", "direct"], "default": "auto"},
+    {"type": "urltest", "tag": "auto", "outbounds": ["hy2-a", "anytls-b"], "url": "https://probe.invalid/generate_204", "interval": "1m0s"},
+    {"type": "hysteria2", "tag": "hy2-a", "server": "192.0.2.10", "server_port": 8443, "password": "fake-hy2-password",
+     "obfs": {"type": "gecko", "password": "fake-obfs-password"}, "up_mbps": 50, "down_mbps": 200,
+     "brutal_budget": {"name": "house", "mbps": 200, "socket": "/run/house/budget.sock"},
+     "tls": {"enabled": true, "server_name": "exit.example.net"}},
+    {"type": "anytls", "tag": "anytls-a", "server": "192.0.2.10", "server_port": 8443, "password": "fake-anytls-password",
+     "tls": {"enabled": true, "server_name": "exit.example.net", "utls": {"enabled": true, "fingerprint": "chrome"},
+             "ech": {"enabled": true, "config": ["fake-ech-config"]}}},
+    {"type": "anytls", "tag": "anytls-b", "server": "198.51.100.20", "server_port": 8443, "password": "fake-anytls-password-b",
+     "tls": {"enabled": true, "server_name": "exit.example.net", "certificate_public_key_sha256": ["pin"]}},
+    {"type": "vless", "tag": "reality-c", "server": "203.0.113.30", "server_port": 443, "uuid": "fake",
+     "tls": {"enabled": true, "reality": {"enabled": true}}},
+    {"type": "direct", "tag": "lte", "bind_interface": "wwan0"},
+    {"type": "direct", "tag": "direct"},
+    {"type": "fallback", "tag": "call-lane", "outbounds": ["hy2-a", "anytls-b", "reality-c", "lte"], "url": "https://probe.invalid/generate_204"}
+  ],
+  "route": {
+    "final": "proxy",
+    "auto_detect_interface": true,
+    "default_domain_resolver": "dns-remote",
+    "egress_guard": {"rule_set": ["geoip-ir"]},
+    "rule_set": [{"type": "remote", "tag": "geoip-ir", "url": "https://rules.invalid/geoip-ir.srs"}],
+    "rules": [
+      {"action": "sniff"},
+      {"inbound": "tun-in", "port": 443, "network": "udp", "outbound": "call-lane"},
+      {"rule_set": "geoip-ir", "outbound": "direct"},
+      {"domain_suffix": [".ir"], "outbound": "direct"}
+    ]
+  },
+  "experimental": {"clash_api": {"external_controller": "127.0.0.1:9090"}, "cache_file": {"enabled": true}}
+}
