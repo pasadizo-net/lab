@@ -114,3 +114,139 @@ func TestParseRejectsResponse(t *testing.T) {
 		t.Fatal("a response was taken for a query")
 	}
 }
+
+const binaryTXT = "\x00\\\xff\"bin"
+
+func unpack(t *testing.T, b []byte) dnsmessage.Message {
+	t.Helper()
+
+	var msg dnsmessage.Message
+
+	err := msg.Unpack(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return msg
+}
+
+// tunnelAnswer is what a DNS-tunnel server sends back to query: n A records
+// whose first byte numbers them, and a TXT record of binary data.
+func tunnelAnswer(t *testing.T, query []byte, n int) []byte {
+	t.Helper()
+
+	msg := unpack(t, query)
+	msg.Response, msg.Authoritative = true, true
+	msg.Additionals = nil
+
+	h := dnsmessage.ResourceHeader{
+		Name: msg.Questions[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60, Length: 0,
+	}
+	for i := range n {
+		a := &dnsmessage.AResource{A: [4]byte{byte(i), 1, 2, 3}}
+		msg.Answers = append(msg.Answers, dnsmessage.Resource{Header: h, Body: a})
+	}
+
+	h.Type = dnsmessage.TypeTXT
+	txt := &dnsmessage.TXTResource{TXT: []string{binaryTXT}}
+	msg.Answers = append(msg.Answers, dnsmessage.Resource{Header: h, Body: txt})
+
+	out, err := msg.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return out
+}
+
+func TestResolverUpstream(t *testing.T) {
+	t.Parallel()
+
+	up, c, err := dnsforge.Upstream(query(t, "AbCdEf0189.t.lab.example."), 0xbeef, 1232)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if c.ID != 0x1234 || !c.RD || c.EDNS || c.Size != 512 {
+		t.Fatalf("client %+v", c)
+	}
+
+	msg := unpack(t, up)
+	if msg.ID != 0xbeef || msg.RecursionDesired || msg.Questions[0].Name.String() != "AbCdEf0189.t.lab.example." {
+		t.Fatalf("upstream %+v", msg.Header)
+	}
+
+	if len(msg.Additionals) != 1 || msg.Additionals[0].Header.Class != 1232 {
+		t.Fatalf("upstream EDNS %+v", msg.Additionals)
+	}
+}
+
+func TestResolverDownstream(t *testing.T) {
+	t.Parallel()
+
+	up, c, err := dnsforge.Upstream(query(t, "x.t.lab.example."), 0xbeef, 1232)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reverse := func(n int, swap func(i, j int)) {
+		for i := range n / 2 {
+			swap(i, n-1-i)
+		}
+	}
+
+	down, err := dnsforge.Downstream(tunnelAnswer(t, up, 4), c, 1232, reverse)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := unpack(t, down)
+	if got.ID != 0x1234 || !got.RecursionAvailable || got.Authoritative || len(got.Additionals) != 0 {
+		t.Fatalf("downstream %+v", got.Header)
+	}
+
+	for i, want := range []byte{3, 2, 1, 0} {
+		a, ok := got.Answers[i].Body.(*dnsmessage.AResource)
+		if !ok || a.A[0] != want {
+			t.Errorf("record %d is %v, want one starting with %d", i, got.Answers[i].Body, want)
+		}
+	}
+
+	txt, ok := got.Answers[4].Body.(*dnsmessage.TXTResource)
+	if !ok || txt.TXT[0] != binaryTXT {
+		t.Errorf("TXT %v", got.Answers[4].Body)
+	}
+}
+
+func TestResolverTruncates(t *testing.T) {
+	t.Parallel()
+
+	up, c, err := dnsforge.Upstream(query(t, "x.t.lab.example."), 1, 1232)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	down, err := dnsforge.Downstream(tunnelAnswer(t, up, 60), c, 1232, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := unpack(t, down)
+	if !got.Truncated || len(got.Answers) != 0 || len(down) > 512 {
+		t.Fatalf("not truncated: %d bytes, %+v", len(down), got.Header)
+	}
+}
+
+func TestServFail(t *testing.T) {
+	t.Parallel()
+
+	out, err := dnsforge.ServFail(query(t, "x.t.lab.example."))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := unpack(t, out)
+	if got.RCode != dnsmessage.RCodeServerFailure || got.ID != 0x1234 {
+		t.Fatalf("%+v", got.Header)
+	}
+}

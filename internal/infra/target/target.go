@@ -16,11 +16,13 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/pasadizo-net/lab/internal/domain/dnsforge"
+	"github.com/pasadizo-net/lab/internal/domain/names"
 )
 
 const (
@@ -35,8 +37,13 @@ const (
 	chunk        = 32 << 10
 	readTimeout  = 30 * time.Second
 	headerTimout = 5 * time.Second
-	maxDNS       = 512
-	page         = "Pasadizo Lab target\n"
+	maxDNS       = 4096
+	// resolverUDPSize is the EDNS(0) size of the lab's resolver, the 2020
+	// DNS flag day's value.
+	resolverUDPSize = 1232
+	// maxForwards bounds the queries the resolver forwards at once.
+	maxForwards = 256
+	page        = "Pasadizo Lab target\n"
 )
 
 // Config sets up the targets.
@@ -46,6 +53,14 @@ type Config struct {
 	// Resolver is the address of the lab's DNS resolver, Names its table.
 	Resolver netip.Addr            `json:"resolver"`
 	Names    map[string]netip.Addr `json:"names"`
+	// Zone is forwarded to Authority, the DNS-tunnel server, as a
+	// recursive resolver does after following the zone's delegation.
+	Zone      string         `json:"zone"`
+	Authority netip.AddrPort `json:"authority"`
+	// Shuffle reorders A and AAAA records; Timeout is how long the resolver
+	// waits for Authority before it answers SERVFAIL.
+	Shuffle bool          `json:"shuffle"`
+	Timeout time.Duration `json:"timeout"`
 }
 
 // Run serves until ctx ends; it prints "ready" once every listener is bound.
@@ -89,7 +104,7 @@ func Run(ctx context.Context, cfg Config) error {
 	wg.Go(func() { _ = srv.Serve(httpLn) })
 	wg.Go(func() { _ = srv.ServeTLS(tlsLn, "", "") })
 	wg.Go(func() { echo(echoLn) })
-	wg.Go(func() { resolve(dnsConn, cfg.Names) })
+	wg.Go(func() { resolve(ctx, dnsConn, cfg) })
 
 	_, _ = fmt.Fprintln(os.Stdout, "ready")
 
@@ -184,8 +199,9 @@ func echo(ln net.Listener) {
 	}
 }
 
-func resolve(conn net.PacketConn, names map[string]netip.Addr) {
+func resolve(ctx context.Context, conn net.PacketConn, cfg Config) {
 	buf := make([]byte, maxDNS)
+	slots := make(chan struct{}, maxForwards)
 
 	for {
 		n, from, err := conn.ReadFrom(buf)
@@ -202,12 +218,96 @@ func resolve(conn net.PacketConn, names map[string]netip.Addr) {
 			continue
 		}
 
-		answer, err := dnsforge.Answer(buf[:n], names[canonical(q.Name)])
+		if cfg.Zone != "" && names.Match(q.Name, []string{cfg.Zone}) {
+			select {
+			case slots <- struct{}{}:
+				query := slices.Clone(buf[:n])
+
+				go func() {
+					defer func() { <-slots }()
+
+					forward(ctx, conn, from, query, cfg)
+				}()
+			default:
+				// Busy, as a resolver under load: the client retries.
+			}
+
+			continue
+		}
+
+		answer, err := dnsforge.Answer(buf[:n], cfg.Names[canonical(q.Name)])
 		if err != nil {
 			continue
 		}
 
 		_, _ = conn.WriteTo(answer, from)
+	}
+}
+
+// forward sends query to the authority from a new socket, so with a new
+// source port and a new ID, and relays the answer to the client, or SERVFAIL
+// when the authority does not answer in time.
+func forward(ctx context.Context, conn net.PacketConn, client net.Addr, query []byte, cfg Config) {
+	up, c, err := dnsforge.Upstream(query, uint16(rand.Uint32()), resolverUDPSize) //nolint:gosec // a DNS ID, not a secret
+	if err != nil {
+		return
+	}
+
+	answer, err := exchange(ctx, up, cfg)
+	if err == nil {
+		var shuffle func(int, func(int, int))
+		if cfg.Shuffle {
+			shuffle = rand.Shuffle
+		}
+
+		answer, err = dnsforge.Downstream(answer, c, resolverUDPSize, shuffle)
+	}
+
+	if err != nil {
+		answer, err = dnsforge.ServFail(query)
+		if err != nil {
+			return
+		}
+	}
+
+	_, _ = conn.WriteTo(answer, client)
+}
+
+// exchange sends query to the authority and waits for the answer with the
+// same ID, as long as cfg.Timeout allows.
+func exchange(ctx context.Context, query []byte, cfg Config) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+
+	var d net.Dialer
+
+	conn, err := d.DialContext(ctx, "udp4", cfg.Authority.String())
+	if err != nil {
+		return nil, fmt.Errorf("target: resolver: %w", err)
+	}
+
+	defer func() { _ = conn.Close() }()
+
+	dl, _ := ctx.Deadline()
+	_ = conn.SetDeadline(dl)
+
+	_, err = conn.Write(query)
+	if err != nil {
+		return nil, fmt.Errorf("target: resolver: %w", err)
+	}
+
+	buf := make([]byte, maxDNS)
+
+	for {
+		n, err := conn.Read(buf)
+		if err != nil {
+			return nil, fmt.Errorf("target: resolver: %w", err)
+		}
+
+		// A stray datagram with another ID is not the answer.
+		if n >= 2 && buf[0] == query[0] && buf[1] == query[1] {
+			return buf[:n], nil
+		}
 	}
 }
 
