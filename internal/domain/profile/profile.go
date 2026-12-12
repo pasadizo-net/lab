@@ -97,6 +97,7 @@ type Profile struct {
 	DNS            DNS            `json:"dns"              toml:"dns"`
 	FullyEncrypted FullyEncrypted `json:"fully_encrypted"  toml:"fully_encrypted"`
 	Allowlist      Allowlist      `json:"allowlist"        toml:"allowlist"`
+	Router         Router         `json:"router"           toml:"router"`
 }
 
 // Line is the path between the client and the servers.
@@ -233,6 +234,21 @@ type Allowlist struct {
 	Names   []string `json:"names"   toml:"names"`
 }
 
+// Router is the home router in front of the client, as the house's MikroTik:
+// the filter namespace then also translates the client's address and keeps
+// connection tracking strict.
+type Router struct {
+	// Masquerade rewrites the client's source address to the filter's, as a
+	// home router's NAT does, so a flow that its connection tracking loses
+	// stops working.
+	Masquerade bool `json:"masquerade" toml:"masquerade"`
+	// DropInvalid drops what connection tracking marks invalid, as the
+	// default firewall of a home router does: among others a TCP segment
+	// outside the window the tracker follows, or one of a flow it never saw
+	// open.
+	DropInvalid bool `json:"drop_invalid" toml:"drop_invalid"`
+}
+
 // Source finds the TOML text of a profile by name.
 type Source func(name string) ([]byte, error)
 
@@ -308,6 +324,7 @@ func Defaults() Profile {
 		},
 		FullyEncrypted: FullyEncrypted{Enabled: false, Probability: 1},
 		Allowlist:      Allowlist{Enabled: false, Names: nil},
+		Router:         Router{Masquerade: false, DropInvalid: false},
 	}
 }
 

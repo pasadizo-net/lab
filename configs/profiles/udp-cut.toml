@@ -1,0 +1,6 @@
+extends = "quic-blocked"
+description = "The Zi-tel line with UDP cut (any port but DNS dropped), behind a home router that translates the client's address and drops what its connection tracking finds invalid, as the house's MikroTik does. For carriers that move a datagram tunnel onto TCP."
+
+[router]
+masquerade = true
+drop_invalid = true

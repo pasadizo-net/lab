@@ -65,6 +65,8 @@ func Builtin() []Scenario {
 			Description: "Hysteria 2 with Salamander obfuscation."},
 		{Name: "hy2", Kind: Tunnel, Template: "hy2",
 			Description: "Hysteria 2 without obfuscation: its QUIC Initial, and so its server name, is readable."},
+		{Name: "hy2-faketcp", Kind: Tunnel, Template: "hy2-faketcp",
+			Description: "Hysteria 2 with Gecko over fake TCP: each datagram is one segment of a kernel-opened TCP connection."},
 		{Name: "anytls-ech", Kind: Tunnel, Template: "anytls-ech",
 			Description: "AnyTLS with a Chrome uTLS hello and ECH, as the house's anytls exits."},
 		{Name: "group-failover", Kind: Group, Template: "group-failover",
