@@ -29,20 +29,45 @@ import (
 )
 
 const (
-	filterTimeout   = 4 * time.Second
-	requestTimeout  = 10 * time.Second
-	transferWindow  = 8 * time.Second
-	transferTimeout = 15 * time.Second
-	dnsTimeout      = 2 * time.Second
-	holdMillis      = 1000
-	echoBytes       = 64
-	readChunk       = 64 << 10
-	bitsPerByte     = 8
-	mega            = 1e6
-	msPerSecond     = 1000
-	proxyPoll       = 100 * time.Millisecond
-	watchTimeout    = 2 * time.Second
+	transferWindow = 8 * time.Second
+	dnsTimeout     = 2 * time.Second
+	// The timeouts of the checks, normally and through a DNS tunnel.
+	filterTimeout       = 4 * time.Second
+	requestTimeout      = 10 * time.Second
+	transferTimeout     = 15 * time.Second
+	slowTimeout         = 30 * time.Second
+	slowTransferTimeout = 60 * time.Second
+	holdMillis          = 1000
+	echoBytes           = 64
+	readChunk           = 64 << 10
+	bitsPerByte         = 8
+	mega                = 1e6
+	msPerSecond         = 1000
+	proxyPoll           = 100 * time.Millisecond
+	watchTimeout        = 2 * time.Second
 )
+
+// timeouts are how long the checks wait.
+type timeouts struct {
+	// filter bounds a check that tests the filter and the echo.
+	filter time.Duration
+	// request bounds an HTTPS request.
+	request time.Duration
+	// transfer bounds a download or an upload; the rate is still measured
+	// over transferWindow.
+	transfer time.Duration
+}
+
+// timeoutsFor returns the normal timeouts, or with slow the long ones of a
+// DNS tunnel, whose handshake alone takes a few seconds and which carries
+// tens of KB/s.
+func timeoutsFor(slow bool) timeouts {
+	if slow {
+		return timeouts{filter: slowTimeout, request: slowTimeout, transfer: slowTransferTimeout}
+	}
+
+	return timeouts{filter: filterTimeout, request: requestTimeout, transfer: transferTimeout}
+}
 
 // Errors of the probe.
 var (
@@ -70,6 +95,8 @@ type Config struct {
 	Sinkhole netip.Prefix  `json:"sinkhole"`
 	Wait     time.Duration `json:"wait"`
 	Watch    *Watch        `json:"watch,omitzero"`
+	// Slow gives the checks the long timeouts of a DNS tunnel.
+	Slow bool `json:"slow,omitzero"`
 }
 
 // WatchSample is one request of a watch, with its wall-clock start.
@@ -88,6 +115,7 @@ type Output struct {
 type prober struct {
 	cfg  Config
 	pool *x509.CertPool
+	t    timeouts
 }
 
 // Run runs the probe and writes its output as JSON to w.
@@ -100,7 +128,7 @@ func Run(ctx context.Context, cfg Config, w io.Writer) error {
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(pem)
 
-	p := &prober{cfg: cfg, pool: pool}
+	p := &prober{cfg: cfg, pool: pool, t: timeoutsFor(cfg.Slow)}
 
 	if cfg.Proxy != "" {
 		err = p.waitProxy(ctx)
@@ -226,9 +254,9 @@ func (p *prober) check(ctx context.Context, c scenario.Check) report.Check {
 	case scenario.ProbeEcho:
 		err = p.echo(ctx, c, &r)
 	case scenario.ProbeHTTPS:
-		err = p.get(ctx, c, "/", timeoutFor(c), &r)
+		err = p.get(ctx, c, "/", p.timeoutFor(c), &r)
 	case scenario.ProbeTLSHold:
-		err = p.get(ctx, c, "/slow?ms="+strconv.Itoa(holdMillis), filterTimeout, &r)
+		err = p.get(ctx, c, "/slow?ms="+strconv.Itoa(holdMillis), p.t.filter, &r)
 	case scenario.ProbeDownload:
 		err = p.download(ctx, c, &r)
 	case scenario.ProbeUpload:
@@ -251,12 +279,12 @@ func (p *prober) check(ctx context.Context, c scenario.Check) report.Check {
 	return r
 }
 
-func timeoutFor(c scenario.Check) time.Duration {
+func (p *prober) timeoutFor(c scenario.Check) time.Duration {
 	if c.Filter {
-		return filterTimeout
+		return p.t.filter
 	}
 
-	return requestTimeout
+	return p.t.request
 }
 
 // classify turns an error into the outcome a person reads.
@@ -281,7 +309,7 @@ func millis(d time.Duration) float64 {
 }
 
 func (p *prober) echo(ctx context.Context, c scenario.Check, r *report.Check) error {
-	ctx, cancel := context.WithTimeout(ctx, filterTimeout)
+	ctx, cancel := context.WithTimeout(ctx, p.t.filter)
 	defer cancel()
 
 	start := time.Now()
@@ -401,7 +429,7 @@ func (s *stallMeter) tick(now time.Time) {
 }
 
 func (p *prober) download(ctx context.Context, c scenario.Check, r *report.Check) error {
-	ctx, cancel := context.WithTimeout(ctx, transferTimeout)
+	ctx, cancel := context.WithTimeout(ctx, p.t.transfer)
 	defer cancel()
 
 	start := time.Now()
@@ -492,7 +520,7 @@ func (b *timedBody) Read(p []byte) (int, error) {
 }
 
 func (p *prober) upload(ctx context.Context, c scenario.Check, r *report.Check) error {
-	ctx, cancel := context.WithTimeout(ctx, transferTimeout)
+	ctx, cancel := context.WithTimeout(ctx, p.t.transfer)
 	defer cancel()
 
 	start := time.Now()

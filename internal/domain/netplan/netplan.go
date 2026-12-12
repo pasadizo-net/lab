@@ -234,9 +234,10 @@ func mbit(v float64) string {
 // which the ruleset copies into the conntrack mark (see filter.Mark).
 //
 // The leaked counter counts new flows from the client to any address but the
-// exits: in a Pasadizo scenario such a flow left the tunnel ("direct"). Only
-// new flows count, so the last packets of a connection an earlier scenario
-// opened do not.
+// tunnel's endpoints (the exits, and the resolver while a DNS tunnel runs):
+// in a Pasadizo scenario such a flow left the tunnel ("direct"). Only new
+// flows count, so the last packets of a connection an earlier scenario opened
+// do not.
 // The cut chain is where a scenario drops an exit to force a failover.
 func (p Plan) Ruleset() string {
 	exits := make([]string, len(p.Exits))
@@ -248,13 +249,18 @@ func (p Plan) Ruleset() string {
 	counter leaked {
 	}
 
+	set tunnel {
+		type ipv4_addr
+		elements = { %[2]s }
+	}
+
 	chain cut {
 	}
 
 	chain forward {
 		type filter hook forward priority filter; policy accept;
 		jump cut
-		ip saddr %[1]s ip daddr != { %[2]s } ct state new counter name leaked
+		ip saddr %[1]s ip daddr != @tunnel ct state new counter name leaked
 		meta mark != 0 ct mark set meta mark
 		ct mark %#[3]x drop
 		meta mark != 0 accept
@@ -277,6 +283,17 @@ func (p Plan) Cut(addr netip.Addr) Command {
 // Uncut returns the command that removes every cut.
 func (p Plan) Uncut() Command {
 	return cmd(p.Filter, "nft", "flush", "chain", "inet", "pzlab", "cut")
+}
+
+// AddEndpoint returns the command that makes addr a tunnel endpoint, so new
+// flows to it do not count as leaked.
+func (p Plan) AddEndpoint(addr netip.Addr) Command {
+	return cmd(p.Filter, "nft", "add", "element", "inet", "pzlab", "tunnel", "{ "+addr.String()+" }")
+}
+
+// DeleteEndpoint returns the command that undoes AddEndpoint.
+func (p Plan) DeleteEndpoint(addr netip.Addr) Command {
+	return cmd(p.Filter, "nft", "delete", "element", "inet", "pzlab", "tunnel", "{ "+addr.String()+" }")
 }
 
 // ResetLeaked returns the command that zeroes the leaked counter.

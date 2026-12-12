@@ -4,7 +4,9 @@ package runner
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,11 +66,22 @@ func (r *runner) scenario(ctx context.Context, e env, s scenario.Scenario) repor
 	return out
 }
 
-func (r *runner) runScenario(ctx context.Context, e env, s scenario.Scenario, out *report.Scenario) error {
+// probeConfig returns the probe's checks for s, with the smaller transfers
+// and longer timeouts of a DNS tunnel when s runs through the resolver.
+func (r *runner) probeConfig(e env, s scenario.Scenario) probe.Config {
 	checks := scenario.Checks(r.plan, s.Kind)
-	cfg := probe.Config{
-		Checks: checks, Proxy: "", CAPath: e.certs.CA, Sinkhole: r.plan.Sinkhole, Wait: proxyWait, Watch: nil,
+	if s.ViaResolver {
+		checks = scenario.Slow(checks)
 	}
+
+	return probe.Config{
+		Checks: checks, Proxy: "", CAPath: e.certs.CA, Sinkhole: r.plan.Sinkhole, Wait: proxyWait, Watch: nil,
+		Slow: s.ViaResolver,
+	}
+}
+
+func (r *runner) runScenario(ctx context.Context, e env, s scenario.Scenario, out *report.Scenario) error {
+	cfg := r.probeConfig(e, s)
 
 	if s.Kind == scenario.Direct {
 		return r.measure(ctx, e, s, cfg, out)
@@ -87,6 +100,13 @@ func (r *runner) runScenario(ctx context.Context, e env, s scenario.Scenario, ou
 	}
 
 	defer stop()
+
+	undo, err := r.resolverEndpoint(ctx, s)
+	if err != nil {
+		return err
+	}
+
+	defer undo()
 
 	_, err = shell.Run(ctx, r.plan.ResetLeaked())
 	if err != nil {
@@ -115,6 +135,22 @@ func (r *runner) runScenario(ctx context.Context, e env, s scenario.Scenario, ou
 	out.Leaked = &leaked
 
 	return nil
+}
+
+// resolverEndpoint makes the resolver a tunnel endpoint while a DNS tunnel
+// runs, so its flows to the resolver do not count as leaked. The returned
+// function undoes it.
+func (r *runner) resolverEndpoint(ctx context.Context, s scenario.Scenario) (func(), error) {
+	if !s.ViaResolver {
+		return func() {}, nil
+	}
+
+	_, err := shell.Run(ctx, r.plan.AddEndpoint(r.plan.Resolver))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // shell names the command
+	}
+
+	return func() { _, _ = shell.Run(context.WithoutCancel(ctx), r.plan.DeleteEndpoint(r.plan.Resolver)) }, nil
 }
 
 // measure runs the probe and fills the checks with their expected outcomes.
@@ -165,15 +201,20 @@ func (r *runner) configs(e env, s scenario.Scenario) (pair, error) {
 		return r.houseConfigs(e)
 	}
 
+	dnsKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return pair{}, fmt.Errorf("runner: DNS tunnel key: %w", err)
+	}
+
 	assets := scenario.Assets{
 		Exits: r.plan.Exits, Port: exitPort, Password: secret(), ObfsPassword: secret(), ServerName: exitName,
 		CertPath: e.certs.Cert, KeyPath: e.certs.Key, CAPath: e.certs.CA,
 		ECHConfigPath: e.ech.ConfigPath, ECHKeyPath: e.ech.KeyPath, MixedPort: mixedPort, TestURL: r.testURL(),
+		Resolver: r.plan.Resolver, Zone: e.prof.Resolver.Zone,
+		DNSPrivateKey: hex.EncodeToString(dnsKey.Bytes()), DNSPublicKey: hex.EncodeToString(dnsKey.PublicKey().Bytes()),
 	}
 
 	p := pair{server: nil, client: nil, cut: r.plan.Exits[0]}
-
-	var err error
 
 	for _, side := range []struct {
 		file string
