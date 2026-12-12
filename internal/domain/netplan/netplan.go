@@ -249,7 +249,7 @@ func (p Plan) Ruleset() string {
 	counter leaked {
 	}
 
-	set tunnel {
+	set endpoints {
 		type ipv4_addr
 		elements = { %[2]s }
 	}
@@ -260,7 +260,7 @@ func (p Plan) Ruleset() string {
 	chain forward {
 		type filter hook forward priority filter; policy accept;
 		jump cut
-		ip saddr %[1]s ip daddr != @tunnel ct state new counter name leaked
+		ip saddr %[1]s ip daddr != @endpoints ct state new counter name leaked
 		meta mark != 0 ct mark set meta mark
 		ct mark %#[3]x drop
 		meta mark != 0 accept
@@ -288,12 +288,12 @@ func (p Plan) Uncut() Command {
 // AddEndpoint returns the command that makes addr a tunnel endpoint, so new
 // flows to it do not count as leaked.
 func (p Plan) AddEndpoint(addr netip.Addr) Command {
-	return cmd(p.Filter, "nft", "add", "element", "inet", "pzlab", "tunnel", "{ "+addr.String()+" }")
+	return cmd(p.Filter, "nft", "add", "element", "inet", "pzlab", "endpoints", "{ "+addr.String()+" }")
 }
 
 // DeleteEndpoint returns the command that undoes AddEndpoint.
 func (p Plan) DeleteEndpoint(addr netip.Addr) Command {
-	return cmd(p.Filter, "nft", "delete", "element", "inet", "pzlab", "tunnel", "{ "+addr.String()+" }")
+	return cmd(p.Filter, "nft", "delete", "element", "inet", "pzlab", "endpoints", "{ "+addr.String()+" }")
 }
 
 // ResetLeaked returns the command that zeroes the leaked counter.
