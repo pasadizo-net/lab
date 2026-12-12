@@ -1,0 +1,11 @@
+{
+  "services": [
+    {
+      "name": "icmp",
+      "addr": "{{index .Exits 0}}:0",
+      "handler": {"type": "http", "auth": {"username": "lab", "password": "{{.Password}}"}},
+      "listener": {"type": "icmp", "tls": {"certFile": "{{.CertPath}}", "keyFile": "{{.KeyPath}}"}}
+    }
+  ],
+  "log": {"level": "warn"}
+}

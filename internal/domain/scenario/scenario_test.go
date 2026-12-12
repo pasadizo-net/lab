@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	echoCheck  = "echo"
 	httpsCheck = "https"
 	sniBlocked = "sni-blocked"
 	dnsForged  = "dns-forged"
@@ -57,9 +58,13 @@ func TestExpectDirect(t *testing.T) {
 		},
 		"reality-mismatch": {"sni-mismatch": scenario.EOF, httpsCheck: scenario.OK},
 		"dns-forge":        {dnsForged: scenario.Forged},
-		"fully-encrypted":  {"echo": scenario.Timeout, httpsCheck: scenario.OK},
+		"fully-encrypted":  {echoCheck: scenario.Timeout, httpsCheck: scenario.OK},
+		"icmp-only": {
+			echoCheck: scenario.OK, httpsCheck: scenario.Timeout, sniBlocked: scenario.Timeout,
+			"download": scenario.Timeout, dnsForged: scenario.OK,
+		},
 		"shutdown-allowlist": {
-			"echo": scenario.Timeout, httpsCheck: scenario.OK, sniBlocked: scenario.Timeout,
+			echoCheck: scenario.Timeout, httpsCheck: scenario.OK, sniBlocked: scenario.Timeout,
 			"sni-grey-allowed": scenario.OK, dnsForged: scenario.OK,
 		},
 	}

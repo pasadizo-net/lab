@@ -35,6 +35,7 @@ func runCommand() *cli.Command {
 				Usage: "scenario (repeat for several; see `lab scenarios`)",
 			},
 			&cli.StringFlag{Name: "pasadizo", Value: "pasadizo", Usage: "the Pasadizo binary"},
+			&cli.StringFlag{Name: "gost", Usage: "the gost v3 binary, for the gost-icmp scenario"},
 			&cli.StringFlag{Name: "out", Aliases: []string{"o"}, Value: "runs", Usage: "directory for the reports"},
 			&cli.StringFlag{Name: "house", Usage: "the house's client config, rewritten at run time (house scenario)"},
 			&cli.StringFlag{Name: "house-outbound", Usage: "send the probe to this outbound or group of the house config"},
@@ -84,7 +85,7 @@ func run(ctx context.Context, c *cli.Command) error {
 
 func options(c *cli.Command, mode sandbox.Mode) (runner.Options, error) {
 	opts := runner.Options{
-		Profiles: nil, Scenarios: nil, Pasadizo: c.String("pasadizo"), Out: c.String("out"),
+		Profiles: nil, Scenarios: nil, Pasadizo: c.String("pasadizo"), Gost: c.String("gost"), Out: c.String("out"),
 		House: c.String("house"), HouseOutbound: c.String("house-outbound"), Mode: mode, Version: versioninfo.Short(),
 	}
 

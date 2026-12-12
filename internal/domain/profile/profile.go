@@ -50,6 +50,9 @@ const (
 	defaultGreyPackets = 6
 	defaultEOFAfter    = 170 * time.Millisecond
 	defaultDNSDelay    = 2 * time.Millisecond
+	defaultFlowPackets = 6
+	defaultDownPPS     = 50_000
+	maxPPS             = 10_000_000
 	dnsPort            = 53
 )
 
@@ -97,6 +100,7 @@ type Profile struct {
 	DNS            DNS            `json:"dns"              toml:"dns"`
 	FullyEncrypted FullyEncrypted `json:"fully_encrypted"  toml:"fully_encrypted"`
 	Allowlist      Allowlist      `json:"allowlist"        toml:"allowlist"`
+	ICMPOnly       ICMPOnly       `json:"icmp_only"        toml:"icmp_only"`
 }
 
 // Line is the path between the client and the servers.
@@ -233,6 +237,21 @@ type Allowlist struct {
 	Names   []string `json:"names"   toml:"names"`
 }
 
+// ICMPOnly is the regime reported in October 2026 on some routes out of Iran
+// (net4people/bbs#676): TCP and UDP flows are cut after a few packets, every
+// other IP protocol is dropped, and only ICMP passes, under a packet-rate cap
+// towards the client that all ICMP types share.
+type ICMPOnly struct {
+	Enabled bool `json:"enabled" toml:"enabled"`
+	// FlowPackets is how many packets, both directions counted, a TCP or
+	// UDP flow may send before it is cut. DNS is left alone.
+	FlowPackets int `json:"flow_packets" toml:"flow_packets"`
+	// DownPPS caps the ICMP packets towards the client, per second; zero
+	// means none. The report measured the queue at about 45,000 and the cap
+	// at 50,000 to 55,000.
+	DownPPS int `json:"down_pps" toml:"down_pps"`
+}
+
 // Source finds the TOML text of a profile by name.
 type Source func(name string) ([]byte, error)
 
@@ -308,6 +327,7 @@ func Defaults() Profile {
 		},
 		FullyEncrypted: FullyEncrypted{Enabled: false, Probability: 1},
 		Allowlist:      Allowlist{Enabled: false, Names: nil},
+		ICMPOnly:       ICMPOnly{Enabled: false, FlowPackets: defaultFlowPackets, DownPPS: defaultDownPPS},
 	}
 }
 
@@ -338,6 +358,10 @@ func (p Profile) Validate() error {
 	check(p.DNS.Sinkhole.IsValid() && p.DNS.Sinkhole.Addr().Is4(), "dns sinkhole must be an IPv4 prefix")
 	check(p.FullyEncrypted.Probability >= 0 && p.FullyEncrypted.Probability <= 1, "fully_encrypted probability")
 	check(!p.Allowlist.Enabled || len(p.Allowlist.Names) > 0, "allowlist without names")
+	check(p.ICMPOnly.FlowPackets > 0 && p.ICMPOnly.FlowPackets < maxGreyCount,
+		fmt.Sprintf("icmp_only flow_packets %d", p.ICMPOnly.FlowPackets))
+	check(p.ICMPOnly.DownPPS >= 0 && p.ICMPOnly.DownPPS <= maxPPS,
+		fmt.Sprintf("icmp_only down_pps %d", p.ICMPOnly.DownPPS))
 
 	return errors.Join(errs...)
 }

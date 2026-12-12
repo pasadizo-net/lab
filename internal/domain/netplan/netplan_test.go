@@ -114,3 +114,26 @@ func TestNamesResolveToServerAddrs(t *testing.T) {
 		}
 	}
 }
+
+func TestICMPOnlyRules(t *testing.T) {
+	t.Parallel()
+
+	plan := netplan.Default()
+	if got := plan.ICMPOnly(zitel(t)); len(got) != 0 {
+		t.Fatalf("zitel has icmp_only rules: %v", lines(got))
+	}
+
+	prof := zitel(t)
+	prof.ICMPOnly.Enabled = true
+	got := lines(plan.Setup(prof))
+
+	for _, w := range []string{
+		"ip netns exec pzlab-filter nft add rule inet pzlab forward meta l4proto != { tcp, udp, icmp } counter drop",
+		"ip netns exec pzlab-filter nft add rule inet pzlab forward iifname fs meta l4proto icmp " +
+			"limit rate over 50000/second burst 5000 packets counter drop",
+	} {
+		if !slices.Contains(got, w) {
+			t.Errorf("missing %q in %v", w, got)
+		}
+	}
+}

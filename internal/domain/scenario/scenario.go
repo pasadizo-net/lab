@@ -47,7 +47,21 @@ type Scenario struct {
 	// Template names the directory of configs/scenarios that holds the
 	// server.json and client.json templates; empty for Direct and House.
 	Template string `json:"-"`
+	// Server is the program that runs server.json: Pasadizo, or gost for
+	// the scenarios that measure a gost service.
+	Server Server `json:"server,omitzero"`
 }
+
+// Server is the program of a scenario's server side.
+type Server string
+
+// The servers.
+const (
+	ServerPasadizo Server = ""
+	// ServerGost is gost v3 (github.com/go-gost/gost), run with -C on the
+	// rendered server.json.
+	ServerGost Server = "gost"
+)
 
 // Cuts reports whether the run cuts an exit during the scenario.
 func (s Scenario) Cuts() bool {
@@ -57,19 +71,25 @@ func (s Scenario) Cuts() bool {
 // Builtin returns the scenarios the lab ships.
 func Builtin() []Scenario {
 	return []Scenario{
-		{Name: string(Direct), Kind: Direct, Template: "",
+		{Name: string(Direct), Kind: Direct, Template: "", Server: ServerPasadizo,
 			Description: "No tunnel: the probe reaches the targets itself, so the filter sees every connection."},
-		{Name: "hy2-gecko", Kind: Tunnel, Template: "hy2-gecko",
+		{Name: "hy2-gecko", Kind: Tunnel, Template: "hy2-gecko", Server: ServerPasadizo,
 			Description: "Hysteria 2 with Gecko obfuscation, as the house's hy2 exits."},
-		{Name: "hy2-salamander", Kind: Tunnel, Template: "hy2-salamander",
+		{Name: "hy2-salamander", Kind: Tunnel, Template: "hy2-salamander", Server: ServerPasadizo,
 			Description: "Hysteria 2 with Salamander obfuscation."},
-		{Name: "hy2", Kind: Tunnel, Template: "hy2",
+		{Name: "hy2", Kind: Tunnel, Template: "hy2", Server: ServerPasadizo,
 			Description: "Hysteria 2 without obfuscation: its QUIC Initial, and so its server name, is readable."},
-		{Name: "anytls-ech", Kind: Tunnel, Template: "anytls-ech",
+		{Name: "anytls-ech", Kind: Tunnel, Template: "anytls-ech", Server: ServerPasadizo,
 			Description: "AnyTLS with a Chrome uTLS hello and ECH, as the house's anytls exits."},
-		{Name: "group-failover", Kind: Group, Template: "group-failover",
+		{Name: "icmp-tunnel", Kind: Tunnel, Template: "icmp-tunnel", Server: ServerPasadizo,
+			Description: "The icmp-tunnel carrier over ICMP echo, with FEC on lossy lines."},
+		{Name: "icmp-tunnel-nofec", Kind: Tunnel, Template: "icmp-tunnel-nofec", Server: ServerPasadizo,
+			Description: "The icmp-tunnel carrier with FEC off: retransmission only."},
+		{Name: "gost-icmp", Kind: Tunnel, Template: "gost-icmp", Server: ServerGost,
+			Description: "The gost outbound with the icmp transport (QUIC over ICMP echo) to a gost v3 service (--gost)."},
+		{Name: "group-failover", Kind: Group, Template: "group-failover", Server: ServerPasadizo,
 			Description: "A fallback group of hy2-gecko on exit 1 and anytls-ech on exit 2; exit 1 is cut mid-run."},
-		{Name: "house", Kind: House, Template: "",
+		{Name: "house", Kind: House, Template: "", Server: ServerPasadizo,
 			Description: "The house's client configuration (--house) with its exits moved into the lab; exit 1 is cut mid-run."},
 	}
 }
@@ -185,6 +205,10 @@ func Expect(prof profile.Profile, kind Kind, c Check) Outcome {
 		return expectAllowlist(prof, c)
 	}
 
+	if prof.ICMPOnly.Enabled {
+		return expectICMPOnly(prof, c)
+	}
+
 	return expectFiltered(prof, c, blocked)
 }
 
@@ -231,6 +255,32 @@ func expectAllowlist(prof profile.Profile, c Check) Outcome {
 			return OK
 		}
 
+		return Timeout
+	}
+}
+
+// echoPackets is how many packets the echo check's connection needs, both
+// directions counted: the handshake, the data and its echo.
+const echoPackets = 5
+
+// expectICMPOnly is the outcome when only ICMP passes: DNS is left alone, the
+// echo check fits in the packets a flow may send, and everything else is
+// cut in its TLS handshake.
+func expectICMPOnly(prof profile.Profile, c Check) Outcome {
+	switch c.Probe {
+	case ProbeDNS:
+		if prof.DNS.Forge && names.Match(c.ServerName, prof.DNS.ForgedNames(prof.SNI)) {
+			return Forged
+		}
+
+		return OK
+	case ProbeEcho:
+		if prof.ICMPOnly.FlowPackets >= echoPackets {
+			return OK
+		}
+
+		return Timeout
+	default:
 		return Timeout
 	}
 }
