@@ -1,0 +1,16 @@
+{
+  "log": {"level": "warn"},
+  "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": {{.MixedPort}}}],
+  "outbounds": [
+    {
+      "type": "dnstunnel",
+      "tag": "dns",
+      "domain": "{{.Zone}}",
+      "public_key": "{{.DNSPublicKey}}",
+      "resolvers": ["udp://{{.Resolver}}:53"],
+      "alphabet": "v9u8t0s1rqponmlkjihgfedcba765432",
+      "record_types": ["TXT"]
+    }
+  ],
+  "route": {"final": "dns"}
+}

@@ -39,3 +39,33 @@ func Match(name string, patterns []string) bool {
 func Canonical(name string) string {
 	return strings.TrimSuffix(strings.ToLower(name), ".")
 }
+
+// minBase32Label is the shortest label LooksBase32 judges: shorter labels
+// are words, hosts and service names, not encoded data.
+const minBase32Label = 16
+
+// LooksBase32 reports whether a DNS query name carries data in the base32
+// alphabet of dnstt and its forks, as the rule reported from TCI judges it:
+// the name has at least one label of 16 characters or more, and every such
+// label uses only a-z and 2-7, so none holds a 0, 1, 8 or 9. An alphabet
+// that mixes in those digits, as Xray's XDNS alphabet option does, makes long
+// labels fail the test.
+func LooksBase32(name string) bool {
+	found := false
+
+	for label := range strings.SplitSeq(Canonical(name), ".") {
+		if len(label) < minBase32Label {
+			continue
+		}
+
+		found = true
+
+		for _, c := range []byte(label) {
+			if (c < 'a' || c > 'z') && (c < '2' || c > '7') {
+				return false
+			}
+		}
+	}
+
+	return found
+}

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"text/template"
 
 	"github.com/pasadizo-net/lab/internal/domain/names"
@@ -50,6 +51,10 @@ type Scenario struct {
 	// Server is the program that runs server.json: Pasadizo, or gost for
 	// the scenarios that measure a gost service.
 	Server Server `json:"server,omitzero"`
+	// ViaResolver marks a DNS tunnel: the client reaches its exit only
+	// through the lab's resolver, so the resolver counts as a tunnel
+	// endpoint, and the checks move less data and wait longer (see Slow).
+	ViaResolver bool `json:"via_resolver,omitzero"`
 }
 
 // Server is the program of a scenario's server side.
@@ -71,26 +76,32 @@ func (s Scenario) Cuts() bool {
 // Builtin returns the scenarios the lab ships.
 func Builtin() []Scenario {
 	return []Scenario{
-		{Name: string(Direct), Kind: Direct, Template: "", Server: ServerPasadizo,
+		{Name: string(Direct), Kind: Direct, Template: "", Server: ServerPasadizo, ViaResolver: false,
 			Description: "No tunnel: the probe reaches the targets itself, so the filter sees every connection."},
-		{Name: "hy2-gecko", Kind: Tunnel, Template: "hy2-gecko", Server: ServerPasadizo,
+		{Name: "hy2-gecko", Kind: Tunnel, Template: "hy2-gecko", Server: ServerPasadizo, ViaResolver: false,
 			Description: "Hysteria 2 with Gecko obfuscation, as the house's hy2 exits."},
-		{Name: "hy2-salamander", Kind: Tunnel, Template: "hy2-salamander", Server: ServerPasadizo,
+		{Name: "hy2-salamander", Kind: Tunnel, Template: "hy2-salamander", Server: ServerPasadizo, ViaResolver: false,
 			Description: "Hysteria 2 with Salamander obfuscation."},
-		{Name: "hy2", Kind: Tunnel, Template: "hy2", Server: ServerPasadizo,
+		{Name: "hy2", Kind: Tunnel, Template: "hy2", Server: ServerPasadizo, ViaResolver: false,
 			Description: "Hysteria 2 without obfuscation: its QUIC Initial, and so its server name, is readable."},
-		{Name: "anytls-ech", Kind: Tunnel, Template: "anytls-ech", Server: ServerPasadizo,
+		{Name: "hy2-faketcp", Kind: Tunnel, Template: "hy2-faketcp", Server: ServerPasadizo, ViaResolver: false,
+			Description: "Hysteria 2 with Gecko over fake TCP: each datagram is one segment of a kernel-opened TCP connection."},
+		{Name: "anytls-ech", Kind: Tunnel, Template: "anytls-ech", Server: ServerPasadizo, ViaResolver: false,
 			Description: "AnyTLS with a Chrome uTLS hello and ECH, as the house's anytls exits."},
-		{Name: "icmp-tunnel", Kind: Tunnel, Template: "icmp-tunnel", Server: ServerPasadizo,
+		{Name: "icmp-tunnel", Kind: Tunnel, Template: "icmp-tunnel", Server: ServerPasadizo, ViaResolver: false,
 			Description: "The icmp-tunnel carrier over ICMP echo, with FEC on lossy lines."},
-		{Name: "icmp-tunnel-nofec", Kind: Tunnel, Template: "icmp-tunnel-nofec", Server: ServerPasadizo,
+		{Name: "icmp-tunnel-nofec", Kind: Tunnel, Template: "icmp-tunnel-nofec", Server: ServerPasadizo, ViaResolver: false,
 			Description: "The icmp-tunnel carrier with FEC off: retransmission only."},
-		{Name: "gost-icmp", Kind: Tunnel, Template: "gost-icmp", Server: ServerGost,
+		{Name: "gost-icmp", Kind: Tunnel, Template: "gost-icmp", Server: ServerGost, ViaResolver: false,
 			Description: "The gost outbound with the icmp transport (QUIC over ICMP echo) to a gost v3 service (--gost)."},
-		{Name: "group-failover", Kind: Group, Template: "group-failover", Server: ServerPasadizo,
+		{Name: "group-failover", Kind: Group, Template: "group-failover", Server: ServerPasadizo, ViaResolver: false,
 			Description: "A fallback group of hy2-gecko on exit 1 and anytls-ech on exit 2; exit 1 is cut mid-run."},
-		{Name: "house", Kind: House, Template: "", Server: ServerPasadizo,
+		{Name: "house", Kind: House, Template: "", Server: ServerPasadizo, ViaResolver: false,
 			Description: "The house's client configuration (--house) with its exits moved into the lab; exit 1 is cut mid-run."},
+		{Name: "dnstunnel", Kind: Tunnel, Template: "dnstunnel", Server: ServerPasadizo, ViaResolver: true,
+			Description: "A DNS tunnel through the lab's resolver to exit 1, with dnstt's base32 names and TXT answers."},
+		{Name: "dnstunnel-alphabet", Kind: Tunnel, Template: "dnstunnel-alphabet", Server: ServerPasadizo, ViaResolver: true,
+			Description: "The DNS tunnel with an alphabet that holds 0, 1, 8 and 9, so its names do not look like base32."},
 	}
 }
 
@@ -139,6 +150,13 @@ const (
 	DownloadBytes = 16 << 20
 	// UploadBytes is the size of the upload check.
 	UploadBytes = 8 << 20
+	// SlowDownloadBytes is the size of the download check through a DNS
+	// tunnel, which carries tens of KB/s: the probe still stops after a
+	// fixed time, but data it already handed to the tunnel would take
+	// minutes to cross.
+	SlowDownloadBytes = 512 << 10
+	// SlowUploadBytes is the size of the upload check through a DNS tunnel.
+	SlowUploadBytes = 64 << 10
 	// Names of the lab's targets that the checks use.
 	allowedName = "www.allowed.example"
 	blockedName = "blocked.example"
@@ -175,6 +193,23 @@ func Checks(plan netplan.Plan, kind Kind) []Check {
 	return checks
 }
 
+// Slow returns checks for a DNS tunnel: the same checks with the transfer
+// sizes cut to SlowDownloadBytes and SlowUploadBytes.
+func Slow(checks []Check) []Check {
+	out := slices.Clone(checks)
+
+	for i := range out {
+		switch out[i].Probe {
+		case ProbeDownload:
+			out[i].Bytes = SlowDownloadBytes
+		case ProbeUpload:
+			out[i].Bytes = SlowUploadBytes
+		}
+	}
+
+	return out
+}
+
 // Outcome is how a check ended.
 type Outcome string
 
@@ -203,6 +238,10 @@ func Expect(prof profile.Profile, kind Kind, c Check) Outcome {
 
 	if prof.Allowlist.Enabled {
 		return expectAllowlist(prof, c)
+	}
+
+	if prof.DNSOnly.Enabled {
+		return expectDNSOnly(prof, c)
 	}
 
 	if prof.ICMPOnly.Enabled {
@@ -257,6 +296,19 @@ func expectAllowlist(prof profile.Profile, c Check) Outcome {
 
 		return Timeout
 	}
+}
+
+// expectDNSOnly is the outcome when only DNS to the allowed resolvers passes.
+func expectDNSOnly(prof profile.Profile, c Check) Outcome {
+	if c.Probe != ProbeDNS || c.Target.Port() != dnsPort || !slices.Contains(prof.DNSOnly.Resolvers, c.Target.Addr()) {
+		return Timeout
+	}
+
+	if prof.DNS.Forge && names.Match(c.ServerName, prof.DNS.ForgedNames(prof.SNI)) {
+		return Forged
+	}
+
+	return OK
 }
 
 // echoPackets is how many packets the echo check's connection needs, both
@@ -325,6 +377,14 @@ type Assets struct {
 	ECHKeyPath    string
 	MixedPort     int
 	TestURL       string
+	// Resolver is the lab's resolver, the DNS tunnel's only way out, and
+	// Zone the name it forwards to the tunnel server on exit 1.
+	Resolver netip.Addr
+	Zone     string
+	// DNSPrivateKey and DNSPublicKey are the tunnel server's Noise key
+	// pair on Curve25519, in hex.
+	DNSPrivateKey string
+	DNSPublicKey  string
 }
 
 // Render fills a template with assets and checks that the result is JSON.

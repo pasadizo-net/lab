@@ -1,0 +1,15 @@
+{
+  "log": {"level": "warn"},
+  "inbounds": [
+    {
+      "type": "dnstunnel",
+      "tag": "dns-in",
+      "listen": "{{index .Exits 0}}",
+      "listen_port": 53,
+      "domain": "{{.Zone}}",
+      "private_key": "{{.DNSPrivateKey}}",
+      "record_types": ["TXT", "A", "AAAA", "CNAME"]
+    }
+  ],
+  "outbounds": [{"type": "direct", "tag": "direct"}]
+}

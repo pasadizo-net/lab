@@ -18,6 +18,7 @@ const (
 	httpsCheck = "https"
 	sniBlocked = "sni-blocked"
 	dnsForged  = "dns-forged"
+	greyOK     = "sni-grey-allowed"
 	testURL    = "http://198.18.2.1/204"
 )
 
@@ -54,18 +55,22 @@ func TestExpectDirect(t *testing.T) {
 		"zitel": {httpsCheck: scenario.OK, sniBlocked: scenario.OK, "sni-grey": scenario.OK, dnsForged: scenario.OK},
 		"sni-filter": {
 			sniBlocked: scenario.Timeout, "sni-grey": scenario.Timeout,
-			"sni-grey-allowed": scenario.OK, httpsCheck: scenario.OK,
+			greyOK: scenario.OK, httpsCheck: scenario.OK,
 		},
 		"reality-mismatch": {"sni-mismatch": scenario.EOF, httpsCheck: scenario.OK},
 		"dns-forge":        {dnsForged: scenario.Forged},
 		"fully-encrypted":  {echoCheck: scenario.Timeout, httpsCheck: scenario.OK},
+		"dns-only": {
+			echoCheck: scenario.Timeout, httpsCheck: scenario.Timeout, sniBlocked: scenario.Timeout,
+			greyOK: scenario.Timeout, dnsForged: scenario.OK,
+		},
 		"icmp-only": {
 			echoCheck: scenario.OK, httpsCheck: scenario.Timeout, sniBlocked: scenario.Timeout,
 			"download": scenario.Timeout, dnsForged: scenario.OK,
 		},
 		"shutdown-allowlist": {
 			echoCheck: scenario.Timeout, httpsCheck: scenario.OK, sniBlocked: scenario.Timeout,
-			"sni-grey-allowed": scenario.OK, dnsForged: scenario.OK,
+			greyOK: scenario.OK, dnsForged: scenario.OK,
 		},
 	}
 
@@ -100,6 +105,8 @@ func TestBuiltinTemplatesRender(t *testing.T) {
 		Exits: netplan.Default().Exits, Port: 8443, Password: "p", ObfsPassword: "o",
 		ServerName: "exit.lab.example", CertPath: "/run/c.pem", KeyPath: "/run/k.pem", CAPath: "/run/ca.pem",
 		ECHConfigPath: "/run/ech.pem", ECHKeyPath: "/run/echkey.pem", MixedPort: 2080, TestURL: testURL,
+		Resolver: netplan.Default().Resolver, Zone: "t.lab.example",
+		DNSPrivateKey: strings.Repeat("11", 32), DNSPublicKey: strings.Repeat("22", 32),
 	}
 
 	for _, s := range scenario.Builtin() {
@@ -118,8 +125,14 @@ func TestBuiltinTemplatesRender(t *testing.T) {
 				t.Fatalf("%s/%s: %v", s.Name, side, err)
 			}
 
-			if !strings.Contains(string(out), "198.18.1.1") {
-				t.Errorf("%s/%s does not use exit 1", s.Name, side)
+			// A DNS tunnel client reaches exit 1 through the resolver.
+			want := "198.18.1.1"
+			if s.ViaResolver && side == "client" {
+				want = "198.18.2.53"
+			}
+
+			if !strings.Contains(string(out), want) {
+				t.Errorf("%s/%s does not use %s", s.Name, side, want)
 			}
 		}
 	}
@@ -277,5 +290,33 @@ func TestRewriteHouseServer(t *testing.T) {
 
 	if ech := srv.Inbounds[1].TLS.ECH; ech == nil || ech.KeyPath != "/run/pzlab/echkey.pem" {
 		t.Fatalf("anytls inbound lacks ECH: %+v", srv.Inbounds[1])
+	}
+}
+
+func TestSlowChecks(t *testing.T) {
+	t.Parallel()
+
+	checks := scenario.Checks(netplan.Default(), scenario.Tunnel)
+	slow := scenario.Slow(checks)
+
+	for i, c := range slow {
+		switch c.Probe {
+		case scenario.ProbeDownload:
+			if c.Bytes != scenario.SlowDownloadBytes {
+				t.Errorf("download %d bytes", c.Bytes)
+			}
+		case scenario.ProbeUpload:
+			if c.Bytes != scenario.SlowUploadBytes {
+				t.Errorf("upload %d bytes", c.Bytes)
+			}
+		default:
+			if c != checks[i] {
+				t.Errorf("%s changed", c.Name)
+			}
+		}
+	}
+
+	if checks[2].Bytes != scenario.DownloadBytes {
+		t.Error("Slow changed its input")
 	}
 }

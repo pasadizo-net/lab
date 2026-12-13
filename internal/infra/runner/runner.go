@@ -37,6 +37,7 @@ const (
 	exitName   = "exit.lab.example"
 	exitPort   = 8443
 	mixedPort  = 2080
+	dnsPort    = 53
 	reportName = "report.md"
 	runName    = "run.json"
 	dirMode    = 0o700
@@ -362,6 +363,8 @@ func (r *runner) agents(ctx context.Context, e env) (func(), func() report.Filte
 	}
 	targetCfg := target.Config{
 		CertPath: e.certs.Cert, KeyPath: e.certs.Key, Resolver: r.plan.Resolver, Names: r.plan.Names(),
+		Zone: e.prof.Resolver.Zone, Authority: netip.AddrPortFrom(r.plan.Exits[0], dnsPort),
+		Shuffle: e.prof.Resolver.Shuffle, Timeout: e.prof.Resolver.Timeout.D(),
 	}
 
 	filterProc, err := startAgent(ctx, r.self, e.dir, "filter", r.plan.Filter, filterCfg)

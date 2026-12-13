@@ -3,6 +3,7 @@ package filter_test
 import (
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base32"
 	"encoding/binary"
 	"io"
 	"net"
@@ -567,5 +568,94 @@ func TestICMPOnlyCutsFlowsAfterSixPackets(t *testing.T) {
 		if !v.Accept {
 			t.Fatalf("DNS query %d dropped: %+v", i, v)
 		}
+	}
+}
+
+func TestDNSOnly(t *testing.T) {
+	t.Parallel()
+
+	e := engine(t, "dns-only", nil)
+	resolver := netip.MustParseAddrPort("198.18.2.53:53")
+
+	if v := syn(e, web, t0); v.Accept || v.Mark != filter.MarkBlock {
+		t.Fatalf("SYN to 443: %+v", v)
+	}
+
+	if v := syn(e, resolver, t0); v.Mark != filter.MarkPass {
+		t.Fatalf("SYN to the resolver: %+v", v)
+	}
+
+	query := dnsQuery(t, "www.allowed.example.")
+
+	if v, _ := e.Packet(t0, filter.Up, packet.BuildUDP(client, resolver, query)); !v.Accept {
+		t.Fatalf("query to the resolver: %+v", v)
+	}
+
+	other := netip.MustParseAddrPort("8.8.8.8:53")
+	if v, _ := e.Packet(t0, filter.Up, packet.BuildUDP(client, other, query)); v.Accept {
+		t.Fatal("DNS to another resolver passed")
+	}
+
+	high := netip.MustParseAddrPort("198.18.2.53:443")
+	if v, _ := e.Packet(t0, filter.Up, packet.BuildUDP(client, high, query)); v.Accept {
+		t.Fatal("UDP to the resolver's port 443 passed")
+	}
+
+	if kinds(e)[filter.KindDNSOnlyDrop] != 3 {
+		t.Fatalf("kinds %+v", kinds(e))
+	}
+}
+
+func tunnelQuery(t *testing.T, alphabet string, i int) []byte {
+	t.Helper()
+
+	enc := base32.NewEncoding(alphabet).WithPadding(base32.NoPadding)
+	sum := sha256.Sum256([]byte{byte(i), byte(i >> 8)})
+	text := strings.ToLower(enc.EncodeToString(append(sum[:], sum[:]...)))
+
+	return dnsQuery(t, text[:63]+"."+text[63:]+".t.lab.example.")
+}
+
+func TestBase32Cut(t *testing.T) {
+	t.Parallel()
+
+	const std = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
+	resolver := netip.MustParseAddrPort("198.18.2.53:53")
+
+	e := engine(t, "dns-only-tci", nil)
+
+	for i := range 16 {
+		if v, _ := e.Packet(t0, filter.Up, packet.BuildUDP(client, resolver, tunnelQuery(t, std, i))); !v.Accept {
+			t.Fatalf("base32 query %d dropped", i)
+		}
+	}
+
+	v, _ := e.Packet(t0, filter.Up, packet.BuildUDP(client, resolver, tunnelQuery(t, std, 16)))
+	if v.Accept || v.Mark != filter.MarkBlock {
+		t.Fatalf("17th base32 query: %+v", v)
+	}
+
+	if v, _ := e.Packet(t0, filter.Down, packet.BuildUDP(resolver, client, nil)); v.Accept {
+		t.Fatal("answer on a cut flow passed")
+	}
+
+	// Another socket starts afresh.
+	other := netip.MustParseAddrPort("10.79.1.2:40001")
+	if v, _ := e.Packet(t0, filter.Up, packet.BuildUDP(other, resolver, dnsQuery(t, "www.allowed.example."))); !v.Accept {
+		t.Fatal("query on a new flow dropped")
+	}
+
+	e2 := engine(t, "dns-only-tci", nil)
+
+	for i := range 200 {
+		q := tunnelQuery(t, "v9u8t0s1rqponmlkjihgfedcba765432", i)
+		if v, _ := e2.Packet(t0, filter.Up, packet.BuildUDP(client, resolver, q)); !v.Accept {
+			t.Fatalf("custom-alphabet query %d dropped", i)
+		}
+	}
+
+	if kinds(e)[filter.KindBase32Cut] != 1 || kinds(e2)[filter.KindBase32Cut] != 0 {
+		t.Fatalf("kinds %+v %+v", kinds(e), kinds(e2))
 	}
 }

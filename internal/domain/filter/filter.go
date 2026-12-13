@@ -73,6 +73,8 @@ const (
 	KindUDPDrop        Kind = "udp-drop"
 	KindUDPCap         Kind = "udp-cap"
 	KindAllowlistDrop  Kind = "allowlist-drop"
+	KindDNSOnlyDrop    Kind = "dns-only-drop"
+	KindBase32Cut      Kind = "base32-cut"
 	KindICMPOnlyCut    Kind = "icmp-only-cut"
 )
 
@@ -93,6 +95,9 @@ const (
 	dnsPort   = 53
 	bitsPerB  = 8
 	kilo      = 1000
+	// base32Window is the size of the base32 rule's window, in multiples of
+	// its threshold.
+	base32Window = 2
 	// minBucket is the smallest token bucket of a capped flow, so one
 	// full-size datagram always fits.
 	minBucket = 16 << 10
@@ -166,6 +171,10 @@ type flow struct {
 	cliNext     uint32
 	srvNext     uint32
 	eofAt       time.Time
+
+	// DNS: whether each of the flow's last queries looked like base32,
+	// oldest first, for the base32 rule.
+	base32 []bool
 
 	// UDP: the QUIC CRYPTO stream and the cap's bucket.
 	crypto     quic.Assembler
@@ -365,6 +374,14 @@ func (e *Engine) tcp(now time.Time, dir Direction, f *flow, p packet.Packet) (Ve
 			return e.block(now, f, KindAllowlistDrop, "port not 443")
 		}
 
+		if e.cfg.Profile.DNSOnly.Enabled {
+			if !e.allowedResolver(p) {
+				return e.block(now, f, KindDNSOnlyDrop, "not DNS to an allowed resolver")
+			}
+
+			return e.pass(f), nil
+		}
+
 		return accept, nil
 	case len(p.Payload) == 0 || f.state != stateUndecided:
 		return accept, nil
@@ -523,7 +540,15 @@ func (e *Engine) udp(now time.Time, dir Direction, f *flow, p packet.Packet) (Ve
 		return accept, nil
 	}
 
+	if prof.DNSOnly.Enabled && !e.allowedResolver(p) {
+		return e.block(now, f, KindDNSOnlyDrop, "not DNS to an allowed resolver")
+	}
+
 	if p.Dst.Port() == dnsPort {
+		if e.base32Cut(now, f, p) {
+			return Verdict{Accept: false, Mark: MarkBlock}, nil
+		}
+
 		return accept, e.dns(now, f, p)
 	}
 
@@ -640,6 +665,50 @@ func (e *Engine) capped(now time.Time, f *flow, n int) Verdict {
 	f.tokens -= float64(n)
 
 	return Verdict{Accept: true, Mark: MarkNone}
+}
+
+// allowedResolver reports whether p goes to port 53 of a resolver the
+// dns_only rule allows.
+func (e *Engine) allowedResolver(p packet.Packet) bool {
+	return p.Dst.Port() == dnsPort && slices.Contains(e.cfg.Profile.DNSOnly.Resolvers, p.Dst.Addr())
+}
+
+// base32Cut applies the base32 rule to a DNS query and reports whether it cut
+// the flow. Packets that are not queries are not counted.
+func (e *Engine) base32Cut(now time.Time, f *flow, p packet.Packet) bool {
+	n := e.cfg.Profile.DNS.Base32Cut.Queries
+	if n <= 0 {
+		return false
+	}
+
+	q, err := dnsforge.Parse(p.Payload)
+	if err != nil {
+		return false
+	}
+
+	f.base32 = append(f.base32, names.LooksBase32(q.Name))
+	if len(f.base32) > base32Window*n {
+		f.base32 = f.base32[1:]
+	}
+
+	hits := 0
+
+	for _, hit := range f.base32 {
+		if hit {
+			hits++
+		}
+	}
+
+	if hits <= n {
+		return false
+	}
+
+	f.base32 = nil
+	f.sni = names.Canonical(q.Name)
+	detail := fmt.Sprintf("more than %d of the last %d queries look like base32", n, base32Window*n)
+	_, _ = e.block(now, f, KindBase32Cut, detail)
+
+	return true
 }
 
 // dns forges the answer to a query for a filtered name. The query itself goes
