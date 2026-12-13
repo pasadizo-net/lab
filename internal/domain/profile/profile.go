@@ -104,6 +104,7 @@ type Profile struct {
 	Allowlist      Allowlist      `json:"allowlist"        toml:"allowlist"`
 	DNSOnly        DNSOnly        `json:"dns_only"         toml:"dns_only"`
 	Resolver       Resolver       `json:"resolver"         toml:"resolver"`
+	Router         Router         `json:"router"           toml:"router"`
 }
 
 // Line is the path between the client and the servers.
@@ -272,6 +273,21 @@ type Resolver struct {
 	Timeout Duration `json:"timeout" toml:"timeout"`
 }
 
+// Router is the home router in front of the client, as the house's MikroTik:
+// the filter namespace then also translates the client's address and keeps
+// connection tracking strict.
+type Router struct {
+	// Masquerade rewrites the client's source address to the filter's, as a
+	// home router's NAT does, so a flow that its connection tracking loses
+	// stops working.
+	Masquerade bool `json:"masquerade" toml:"masquerade"`
+	// DropInvalid drops what connection tracking marks invalid, as the
+	// default firewall of a home router does: among others a TCP segment
+	// outside the window the tracker follows, or one of a flow it never saw
+	// open.
+	DropInvalid bool `json:"drop_invalid" toml:"drop_invalid"`
+}
+
 // Source finds the TOML text of a profile by name.
 type Source func(name string) ([]byte, error)
 
@@ -350,6 +366,7 @@ func Defaults() Profile {
 		Allowlist:      Allowlist{Enabled: false, Names: nil},
 		DNSOnly:        DNSOnly{Enabled: false, Resolvers: nil},
 		Resolver:       Resolver{Zone: defaultZone, Shuffle: true, Timeout: Duration(defaultResolverTimeout)},
+		Router:         Router{Masquerade: false, DropInvalid: false},
 	}
 }
 

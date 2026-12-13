@@ -86,14 +86,40 @@ func TestCleanLineHasNoQdisc(t *testing.T) {
 func TestRuleset(t *testing.T) {
 	t.Parallel()
 
-	r := netplan.Default().Ruleset()
+	r := netplan.Default().Ruleset(profile.Defaults())
 	for _, w := range []string{
+		"ct state invalid counter name invalid\n",
 		"ct mark 0x2 drop",
 		"ct mark 0x1 accept",
 		`ct mark 0x3 iifname "fs" accept`,
 		"elements = { 198.18.1.1, ",
 		"ip saddr 10.79.1.2 ip daddr != @endpoints ct state new counter name leaked",
 		"queue num 0 bypass",
+	} {
+		if !strings.Contains(r, w) {
+			t.Errorf("ruleset lacks %q:\n%s", w, r)
+		}
+	}
+}
+
+// TestRulesetRouter checks the home router of a profile: the masquerade and
+// the drop of what connection tracking finds invalid.
+func TestRulesetRouter(t *testing.T) {
+	t.Parallel()
+
+	plain := netplan.Default().Ruleset(profile.Defaults())
+	if strings.Contains(plain, "masquerade") || strings.Contains(plain, "invalid drop") {
+		t.Errorf("a profile without a router NATs or drops:\n%s", plain)
+	}
+
+	prof := profile.Defaults()
+	prof.Router = profile.Router{Masquerade: true, DropInvalid: true}
+
+	r := netplan.Default().Ruleset(prof)
+	for _, w := range []string{
+		"ct state invalid counter name invalid drop",
+		"type nat hook postrouting priority srcnat",
+		`ip saddr 10.79.1.2 oifname "fs" masquerade`,
 	} {
 		if !strings.Contains(r, w) {
 			t.Errorf("ruleset lacks %q:\n%s", w, r)

@@ -166,7 +166,7 @@ func (p Plan) Setup(prof profile.Profile) []Command {
 
 	out = append(out, p.links()...)
 	out = append(out, p.Line(prof)...)
-	out = append(out, Command{NS: p.Filter, Argv: []string{"nft", "-f", "-"}, Stdin: p.Ruleset()})
+	out = append(out, Command{NS: p.Filter, Argv: []string{"nft", "-f", "-"}, Stdin: p.Ruleset(prof)})
 
 	return out
 }
@@ -239,10 +239,29 @@ func mbit(v float64) string {
 // flows count, so the last packets of a connection an earlier scenario opened
 // do not.
 // The cut chain is where a scenario drops an exit to force a failover.
-func (p Plan) Ruleset() string {
+//
+// The invalid counter counts the forwarded packets that connection tracking
+// marks invalid; with the router's drop_invalid they are also dropped, and
+// with masquerade the client's address is translated, as a home router does.
+func (p Plan) Ruleset(prof profile.Profile) string {
 	exits := make([]string, len(p.Exits))
 	for i, e := range p.Exits {
 		exits[i] = e.String()
+	}
+
+	invalid := "ct state invalid counter name invalid"
+	if prof.Router.DropInvalid {
+		invalid += " drop"
+	}
+
+	nat := ""
+	if prof.Router.Masquerade {
+		nat = fmt.Sprintf(`
+
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		ip saddr %s oifname %q masquerade
+	}`, p.ClientAddr.Addr(), FilterServerLink)
 	}
 
 	return fmt.Sprintf(`table inet pzlab {
@@ -254,12 +273,16 @@ func (p Plan) Ruleset() string {
 		elements = { %[2]s }
 	}
 
+	counter invalid {
+	}
+
 	chain cut {
 	}
 
 	chain forward {
 		type filter hook forward priority filter; policy accept;
 		jump cut
+		%[8]s
 		ip saddr %[1]s ip daddr != @endpoints ct state new counter name leaked
 		meta mark != 0 ct mark set meta mark
 		ct mark %#[3]x drop
@@ -267,11 +290,11 @@ func (p Plan) Ruleset() string {
 		ct mark %#[4]x accept
 		ct mark %#[5]x iifname %[6]q accept
 		meta l4proto { tcp, udp } queue num %[7]d bypass
-	}
+	}%[9]s
 }
 `, p.ClientAddr.Addr(), strings.Join(exits, ", "),
 		uint32(filter.MarkBlock), uint32(filter.MarkPass), uint32(filter.MarkCap),
-		FilterServerLink, p.Queue)
+		FilterServerLink, p.Queue, invalid, nat)
 }
 
 // Cut returns the command that drops everything to an exit address, to
@@ -299,6 +322,16 @@ func (p Plan) DeleteEndpoint(addr netip.Addr) Command {
 // ResetLeaked returns the command that zeroes the leaked counter.
 func (p Plan) ResetLeaked() Command {
 	return cmd(p.Filter, "nft", "reset", "counter", "inet", "pzlab", "leaked")
+}
+
+// ResetInvalid returns the command that zeroes the invalid counter.
+func (p Plan) ResetInvalid() Command {
+	return cmd(p.Filter, "nft", "reset", "counter", "inet", "pzlab", "invalid")
+}
+
+// ReadInvalid returns the command that prints the invalid counter as JSON.
+func (p Plan) ReadInvalid() Command {
+	return cmd(p.Filter, "nft", "-j", "list", "counter", "inet", "pzlab", "invalid")
 }
 
 // ReadLeaked returns the command that prints the leaked counter as JSON.

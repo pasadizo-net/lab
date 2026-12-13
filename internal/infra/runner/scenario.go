@@ -50,7 +50,7 @@ func (r *runner) scenario(ctx context.Context, e env, s scenario.Scenario) repor
 
 	out := report.Scenario{
 		Name: s.Name, Description: s.Description, Kind: s.Kind, Checks: nil,
-		Failover: nil, Leaked: nil, House: nil, Error: "",
+		Failover: nil, Leaked: nil, Invalid: nil, House: nil, Error: "",
 	}
 
 	if e.house != nil && s.Kind == scenario.House {
@@ -108,9 +108,9 @@ func (r *runner) runScenario(ctx context.Context, e env, s scenario.Scenario, ou
 
 	defer undo()
 
-	_, err = shell.Run(ctx, r.plan.ResetLeaked())
+	err = r.resetCounters(ctx)
 	if err != nil {
-		return err //nolint:wrapcheck // shell names the command
+		return err
 	}
 
 	cfg.Proxy = netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), mixedPort).String()
@@ -127,12 +127,24 @@ func (r *runner) runScenario(ctx context.Context, e env, s scenario.Scenario, ou
 		}
 	}
 
-	leaked, err := r.leaked(ctx)
+	return r.readCounters(ctx, out)
+}
+
+// readCounters fills the leaked and invalid counts of a scenario.
+func (r *runner) readCounters(ctx context.Context, out *report.Scenario) error {
+	leaked, err := r.counter(ctx, r.plan.ReadLeaked())
 	if err != nil {
 		return err
 	}
 
 	out.Leaked = &leaked
+
+	invalid, err := r.counter(ctx, r.plan.ReadInvalid())
+	if err != nil {
+		return err
+	}
+
+	out.Invalid = &invalid
 
 	return nil
 }
@@ -390,9 +402,9 @@ func ms(d time.Duration) float64 {
 	return float64(d.Microseconds()) / 1000 //nolint:mnd // microseconds to milliseconds
 }
 
-// leaked reads the filter's counter of packets that left the tunnel.
-func (r *runner) leaked(ctx context.Context) (uint64, error) {
-	b, err := shell.Run(ctx, r.plan.ReadLeaked())
+// counter reads one of the filter's counters with the command read.
+func (r *runner) counter(ctx context.Context, read netplan.Command) (uint64, error) {
+	b, err := shell.Run(ctx, read)
 	if err != nil {
 		return 0, err //nolint:wrapcheck // shell names the command
 	}
@@ -407,7 +419,7 @@ func (r *runner) leaked(ctx context.Context) (uint64, error) {
 
 	err = json.Unmarshal(b, &doc)
 	if err != nil {
-		return 0, fmt.Errorf("runner: leaked counter: %w", err)
+		return 0, fmt.Errorf("runner: counter: %w", err)
 	}
 
 	for _, o := range doc.Nftables {
@@ -422,4 +434,16 @@ func (r *runner) leaked(ctx context.Context) (uint64, error) {
 // cmdIn builds a command that runs in namespace ns ("" is the sandbox's own).
 func cmdIn(ns string, argv ...string) netplan.Command {
 	return netplan.Command{NS: ns, Argv: argv, Stdin: ""}
+}
+
+// resetCounters zeroes the leaked and invalid counters before a scenario.
+func (r *runner) resetCounters(ctx context.Context) error {
+	for _, reset := range []netplan.Command{r.plan.ResetLeaked(), r.plan.ResetInvalid()} {
+		_, err := shell.Run(ctx, reset)
+		if err != nil {
+			return err //nolint:wrapcheck // shell names the command
+		}
+	}
+
+	return nil
 }

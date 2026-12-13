@@ -119,6 +119,38 @@ func TestExtendsKeepsParentRules(t *testing.T) {
 	}
 }
 
+// TestUDPCut checks that udp-cut keeps the line and the UDP rule of
+// quic-blocked and adds the home router.
+func TestUDPCut(t *testing.T) {
+	t.Parallel()
+
+	p, err := profile.Load("udp-cut", builtin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if p.UDP.Mode != profile.UDPDrop || len(p.UDP.AllowedPorts) != 1 || p.UDP.AllowedPorts[0] != 53 {
+		t.Fatalf("udp rule %+v", p.UDP)
+	}
+
+	if p.Line.RTT.D() != 83*time.Millisecond || !p.Line.Loss.Enabled() {
+		t.Fatalf("line %+v", p.Line)
+	}
+
+	if !p.Router.Masquerade || !p.Router.DropInvalid {
+		t.Fatalf("router %+v", p.Router)
+	}
+
+	q, err := profile.Load("quic-blocked", builtin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if q.Router.Masquerade || q.Router.DropInvalid {
+		t.Fatalf("quic-blocked has a router: %+v", q.Router)
+	}
+}
+
 func TestDNSNamesDefaultToBlockList(t *testing.T) {
 	t.Parallel()
 

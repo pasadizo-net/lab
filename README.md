@@ -76,6 +76,7 @@ A profile is a TOML document in `configs/profiles/`. One may extend another and 
 | `zitel` | Zi-tel on a normal day: 83 ms to Europe, about 4 % loss in bursts, a 200 Mbit/s policer. No filter rules. |
 | `zitel-evening` | A bad evening: 95 ms, about 6 % loss in longer bursts, an 80 Mbit/s policer. |
 | `quic-blocked` | `zitel`, with UDP to any port but DNS dropped. |
+| `udp-cut` | `quic-blocked` behind a home router: the filter translates the client's address and drops what its connection tracking finds invalid, as the house's MikroTik does. For carriers that move a datagram tunnel onto TCP, such as `hy2-faketcp`. |
 | `quic-capped` | `zitel`, with each UDP flow's upload capped at 1.5 Mbit/s. |
 | `sni-filter` | `zitel`, with a block list of server names and a grey range where any name outside an allowlist is cut after six packets. Names come from reassembled TCP hellos and decrypted QUIC Initials. |
 | `reality-mismatch` | `zitel`, where a TLS connection with a famous server name to an address that is not that site's ends with an EOF 170 ms after its SYN. |
@@ -110,6 +111,12 @@ burst_kb = 256
 [udp]
 mode = "drop"            # pass, drop or cap
 allowed_ports = [53]
+
+# A home router in front of the client: NAT, and a drop of what connection
+# tracking finds invalid (a TCP segment outside the window it follows).
+[router]
+masquerade = true
+drop_invalid = true
 ```
 
 The report names the profile after the file, without its extension. `lab profiles` lists the built-in profiles, and the files in `configs/profiles/` show every table (`sni`, `mismatch`, `dns`, `fully_encrypted`, `allowlist`, `dns_only`).
@@ -145,6 +152,7 @@ The resolver forwards a query for the zone from a new socket, so with a new sour
 | `hy2-gecko` | tunnel | Hysteria 2 with Gecko obfuscation. |
 | `hy2-salamander` | tunnel | Hysteria 2 with Salamander obfuscation. |
 | `hy2` | tunnel | Hysteria 2 without obfuscation, so its QUIC Initial and server name are readable. |
+| `hy2-faketcp` | tunnel | Hysteria 2 with Gecko over fake TCP (`fake_tcp`): each QUIC datagram is one segment of a TCP connection that the kernel opened. Needs a Pasadizo with `fake_tcp`. |
 | `anytls-ech` | tunnel | AnyTLS with a Chrome uTLS hello and ECH. |
 | `group-failover` | group | A fallback group of `hy2-gecko` on exit 1 and `anytls-ech` on exit 2; exit 1 is cut during the run. |
 | `house` | house | A real client configuration (`--house`) with its exits moved into the lab; its first exit is cut during the run. |
@@ -186,6 +194,8 @@ Each scenario runs these checks:
 - **Checks as expected** compares each outcome with what the profile should do to it. Without a tunnel, a blocked name should time out (or reset, if the profile resets), a grey name should be cut, a mismatched one should end in `eof` and a forged DNS answer should be `forged`. Through a tunnel every check should succeed: the filter should see nothing it can act on.
 - **Left the tunnel** counts new flows from the client to any address but the exits (and the resolver, in a DNS-tunnel scenario) while a tunnel ran. Anything above zero means traffic went `direct`.
 - **Failover** is the time from the cut to the start of the first request that succeeded after the last failure, or `never` when the group did not recover before the watch ended.
+
+Each scenario's section also gives the packets that the filter's connection tracking found invalid while it ran; a profile with the router's `drop_invalid` dropped them. A carrier that fakes TCP must keep this at zero.
 
 Then each scenario has a table of its checks, with the error of every check that failed, and the filter's section lists what it saw: the TLS and QUIC hellos with their server name and JA4, and every rule it applied. The last section prints the commands that built the topology, so the run can be repeated by hand.
 
