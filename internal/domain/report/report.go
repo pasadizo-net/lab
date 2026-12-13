@@ -81,6 +81,10 @@ type Scenario struct {
 	// during a tunnel scenario: traffic that left the tunnel. Nil for the
 	// direct baseline.
 	Leaked *uint64 `json:"leaked,omitzero"`
+	// Invalid counts the packets of the scenario that the filter's
+	// connection tracking marked invalid, which a profile with the router's
+	// drop_invalid also dropped. Nil for the direct baseline.
+	Invalid *uint64 `json:"invalid,omitzero"`
 	// House describes the rewrite of the house mode.
 	House *scenario.HousePlan `json:"house,omitzero"`
 	Error string              `json:"error,omitzero"`
@@ -353,6 +357,10 @@ func writeScenario(b *strings.Builder, s Scenario) {
 
 	if s.Leaked != nil {
 		fmt.Fprintf(b, "\nNew flows from the client to anything but an exit: %d.\n", *s.Leaked)
+	}
+
+	if s.Invalid != nil {
+		fmt.Fprintf(b, "\nPackets that connection tracking found invalid: %d.\n", *s.Invalid)
 	}
 }
 
