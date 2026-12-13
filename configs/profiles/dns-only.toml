@@ -1,0 +1,6 @@
+extends = "zitel"
+description = "The harshest shutdown: only DNS to the lab's resolver passes, on UDP and TCP port 53. Everything else, DNS to any other address included, is dropped. The resolver forwards the tunnel zone to the first exit, so a DNS tunnel is the only way out."
+
+[dns_only]
+enabled = true
+resolvers = ["198.18.2.53"]

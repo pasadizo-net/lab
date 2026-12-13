@@ -244,9 +244,7 @@ func writeProfile(b *strings.Builder, p profile.Profile) {
 		rules = append(rules, fmt.Sprintf("REALITY-style EOF %s after the SYN", p.Mismatch.EOFAfter.D()))
 	}
 
-	if p.DNS.Forge {
-		rules = append(rules, fmt.Sprintf("plain DNS forged to %s after %s", p.DNS.Sinkhole, p.DNS.Delay.D()))
-	}
+	rules = append(rules, dnsRules(p)...)
 
 	if p.FullyEncrypted.Enabled {
 		rules = append(rules, "fully-encrypted heuristic on the first TCP payload")
@@ -261,6 +259,31 @@ func writeProfile(b *strings.Builder, p profile.Profile) {
 	}
 
 	fmt.Fprintf(b, "- Filter rules: %s.\n", strings.Join(rules, "; "))
+}
+
+// dnsRules describes the profile's rules on DNS.
+func dnsRules(p profile.Profile) []string {
+	var rules []string
+
+	if p.DNS.Forge {
+		rules = append(rules, fmt.Sprintf("plain DNS forged to %s after %s", p.DNS.Sinkhole, p.DNS.Delay.D()))
+	}
+
+	if p.DNSOnly.Enabled {
+		resolvers := make([]string, len(p.DNSOnly.Resolvers))
+		for i, r := range p.DNSOnly.Resolvers {
+			resolvers[i] = r.String()
+		}
+
+		rules = append(rules, "only DNS to "+strings.Join(resolvers, ", ")+" passes")
+	}
+
+	if n := p.DNS.Base32Cut.Queries; n > 0 {
+		rules = append(rules, fmt.Sprintf("a DNS flow is cut once more than %d of its last %d query names look like base32",
+			n, 2*n)) //nolint:mnd // the window is twice the threshold, as in the filter
+	}
+
+	return rules
 }
 
 func rate(v float64) string {

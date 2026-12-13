@@ -51,6 +51,11 @@ const (
 	defaultEOFAfter    = 170 * time.Millisecond
 	defaultDNSDelay    = 2 * time.Millisecond
 	dnsPort            = 53
+	// The lab's recursive resolver forwards this zone to the tunnel server
+	// and gives up on a query after two seconds, as common resolvers do.
+	defaultZone            = "t.lab.example"
+	defaultResolverTimeout = 2 * time.Second
+	maxBase32Queries       = 10000
 )
 
 // Errors returned by this package.
@@ -97,6 +102,8 @@ type Profile struct {
 	DNS            DNS            `json:"dns"              toml:"dns"`
 	FullyEncrypted FullyEncrypted `json:"fully_encrypted"  toml:"fully_encrypted"`
 	Allowlist      Allowlist      `json:"allowlist"        toml:"allowlist"`
+	DNSOnly        DNSOnly        `json:"dns_only"         toml:"dns_only"`
+	Resolver       Resolver       `json:"resolver"         toml:"resolver"`
 	Router         Router         `json:"router"           toml:"router"`
 }
 
@@ -207,6 +214,17 @@ type DNS struct {
 	Sinkhole netip.Prefix `json:"sinkhole" toml:"sinkhole"`
 	// Delay is how long after the query the forged answer is sent.
 	Delay Duration `json:"delay" toml:"delay"`
+	// Base32Cut is the rule reported from TCI in November 2026: a UDP flow
+	// of DNS queries whose names look like base32 is cut.
+	Base32Cut Base32Cut `json:"base32_cut" toml:"base32_cut"`
+}
+
+// Base32Cut cuts a UDP flow of DNS queries once more than Queries of its last
+// 2×Queries queries carry a name that looks like base32 (see
+// names.LooksBase32): the flow's later packets are dropped in both
+// directions. Zero turns the rule off.
+type Base32Cut struct {
+	Queries int `json:"queries" toml:"queries"`
 }
 
 // ForgedNames returns the names the filter forges.
@@ -232,6 +250,27 @@ type FullyEncrypted struct {
 type Allowlist struct {
 	Enabled bool     `json:"enabled" toml:"enabled"`
 	Names   []string `json:"names"   toml:"names"`
+}
+
+// DNSOnly is the harshest shutdown: only DNS to the listed resolvers passes,
+// on UDP and TCP port 53. Everything else, DNS to any other address
+// included, is dropped.
+type DNSOnly struct {
+	Enabled   bool         `json:"enabled"   toml:"enabled"`
+	Resolvers []netip.Addr `json:"resolvers" toml:"resolvers"`
+}
+
+// Resolver is the behaviour of the lab's recursive resolver for the zone it
+// forwards to the DNS-tunnel server.
+type Resolver struct {
+	// Zone is forwarded to the tunnel server on the first exit, port 53.
+	Zone string `json:"zone" toml:"zone"`
+	// Shuffle reorders the A and AAAA records of an answer, as many
+	// resolvers do.
+	Shuffle bool `json:"shuffle" toml:"shuffle"`
+	// Timeout is how long the resolver waits for the tunnel server before
+	// it answers SERVFAIL.
+	Timeout Duration `json:"timeout" toml:"timeout"`
 }
 
 // Router is the home router in front of the client, as the house's MikroTik:
@@ -317,13 +356,16 @@ func Defaults() Profile {
 		SNI:      SNI{Block: nil, GreyRanges: nil, Allow: nil, GreyPackets: defaultGreyPackets, Action: BlockDrop},
 		Mismatch: Mismatch{Enabled: false, EOFAfter: Duration(defaultEOFAfter), Names: nil},
 		DNS: DNS{
-			Forge:    false,
-			Names:    nil,
-			Sinkhole: netip.MustParsePrefix("10.10.34.0/24"),
-			Delay:    Duration(defaultDNSDelay),
+			Forge:     false,
+			Names:     nil,
+			Sinkhole:  netip.MustParsePrefix("10.10.34.0/24"),
+			Delay:     Duration(defaultDNSDelay),
+			Base32Cut: Base32Cut{Queries: 0},
 		},
 		FullyEncrypted: FullyEncrypted{Enabled: false, Probability: 1},
 		Allowlist:      Allowlist{Enabled: false, Names: nil},
+		DNSOnly:        DNSOnly{Enabled: false, Resolvers: nil},
+		Resolver:       Resolver{Zone: defaultZone, Shuffle: true, Timeout: Duration(defaultResolverTimeout)},
 		Router:         Router{Masquerade: false, DropInvalid: false},
 	}
 }
@@ -355,6 +397,25 @@ func (p Profile) Validate() error {
 	check(p.DNS.Sinkhole.IsValid() && p.DNS.Sinkhole.Addr().Is4(), "dns sinkhole must be an IPv4 prefix")
 	check(p.FullyEncrypted.Probability >= 0 && p.FullyEncrypted.Probability <= 1, "fully_encrypted probability")
 	check(!p.Allowlist.Enabled || len(p.Allowlist.Names) > 0, "allowlist without names")
+
+	return errors.Join(append(errs, p.validateDNS())...)
+}
+
+// validateDNS checks the rules of the DNS shutdown and of the resolver.
+func (p Profile) validateDNS() error {
+	var errs []error
+
+	check := func(ok bool, what string) {
+		if !ok {
+			errs = append(errs, fmt.Errorf("%w: %s: %s", ErrInvalid, p.Name, what))
+		}
+	}
+
+	check(!p.DNSOnly.Enabled || len(p.DNSOnly.Resolvers) > 0, "dns_only without resolvers")
+	check(!p.DNSOnly.Enabled || !p.Allowlist.Enabled, "dns_only and allowlist together")
+	check(p.DNS.Base32Cut.Queries >= 0 && p.DNS.Base32Cut.Queries <= maxBase32Queries,
+		fmt.Sprintf("base32_cut queries %d", p.DNS.Base32Cut.Queries))
+	check(p.Resolver.Zone != "" && p.Resolver.Timeout > 0, "resolver needs a zone and a timeout")
 
 	return errors.Join(errs...)
 }

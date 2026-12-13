@@ -1,0 +1,5 @@
+extends = "dns-only"
+description = "dns-only with the rule reported from TCI in November 2026: a UDP flow of DNS queries is cut once more than 16 of its last 32 queries carry a name that looks like base32."
+
+[dns.base32_cut]
+queries = 16

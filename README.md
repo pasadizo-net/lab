@@ -64,7 +64,7 @@ client (10.79.1.2) ── c0 ═ fc ── filter ── fs ═ s0 ── server
                        policer   NFQUEUE   delay and loss
 ```
 
-The filter sits next to the client, as an ISP's filter does, so a forged DNS answer reaches the client in a few milliseconds while the real one crosses the long haul. The server namespace holds the "internet" on addresses of 198.18.0.0/15, the range RFC 2544 sets aside for benchmarks: eight exits (198.18.1.1 to .8), the web target (198.18.2.1), a "famous" site for the mismatch rule (198.18.3.1), the grey range (198.19.0.1) and the lab's resolver (198.18.2.53). Forged DNS answers point into 10.10.34.0/24, which the filter blackholes. Segmentation offloads are off on every veth, so the loss model drops real packets rather than 64 KiB super-packets.
+The filter sits next to the client, as an ISP's filter does, so a forged DNS answer reaches the client in a few milliseconds while the real one crosses the long haul. The server namespace holds the "internet" on addresses of 198.18.0.0/15, the range RFC 2544 sets aside for benchmarks: eight exits (198.18.1.1 to .8), the web target (198.18.2.1), a "famous" site for the mismatch rule (198.18.3.1), the grey range (198.19.0.1) and the lab's resolver (198.18.2.53). Forged DNS answers point into 10.10.34.0/24, which the filter blackholes. The resolver answers the lab's names itself and acts as a recursive resolver for the zone `t.lab.example`: it forwards each query for that zone to UDP port 53 on the first exit, where a DNS-tunnel server listens, as a real resolver does after it follows the zone's delegation. Segmentation offloads are off on every veth, so the loss model drops real packets rather than 64 KiB super-packets.
 
 ## Profiles
 
@@ -83,6 +83,8 @@ A profile is a TOML document in `configs/profiles/`. One may extend another and 
 | `dns-forge` | `zitel`, where a plain DNS query for a filtered name is answered from 10.10.34.x within 2 ms. |
 | `fully-encrypted` | `zitel`, with the fully-encrypted heuristic China's filter used in 2023 on the first TCP payload. Off in every other profile: Iran has not been shown to use it. |
 | `shutdown-allowlist` | A shutdown: only DNS, and TLS on TCP 443 to an allowed name, pass. |
+| `dns-only` | The harshest shutdown: only DNS to the lab's resolver passes, on UDP and TCP port 53. DNS to any other address is dropped too. |
+| `dns-only-tci` | `dns-only`, with the base32 rule reported from TCI in November 2026 (see below). |
 | `zitel-filtered` | `zitel` with the server-name filter, the grey range, forged DNS and the mismatch rule together. |
 
 A profile file has these tables; any key left out keeps the parent's value:
@@ -117,7 +119,30 @@ masquerade = true
 drop_invalid = true
 ```
 
-The report names the profile after the file, without its extension. `lab profiles` lists the built-in profiles, and the files in `configs/profiles/` show every table (`sni`, `mismatch`, `dns`, `fully_encrypted`, `allowlist`).
+The report names the profile after the file, without its extension. `lab profiles` lists the built-in profiles, and the files in `configs/profiles/` show every table (`sni`, `mismatch`, `dns`, `fully_encrypted`, `allowlist`, `dns_only`).
+
+The DNS tables of a profile:
+
+```toml
+[dns_only]
+enabled = true
+resolvers = ["198.18.2.53"]   # the only addresses DNS may reach
+
+# The rule reported from TCI: a UDP flow of DNS queries is cut once more than
+# `queries` of its last 2 × `queries` queries look like base32. 0 is off.
+[dns.base32_cut]
+queries = 16
+
+# The lab's recursive resolver for the tunnel zone.
+[resolver]
+zone = "t.lab.example"
+shuffle = true    # reorder A and AAAA records, as many resolvers do
+timeout = "2s"    # then SERVFAIL
+```
+
+A query name looks like base32 when it has a label of 16 characters or more and every such label uses only a to z and 2 to 7, the alphabet of dnstt and its forks. A long label from an alphabet that holds 0, 1, 8 or 9 almost never passes the test. The rule counts over a window of 2 × `queries` queries, so a short label that misses those digits by chance, as a tunnel's poll query sometimes does, does not cut a flow on its own. Xray's pull request 7457 reports the rule on a TCI line: one UDP socket to 1.1.1.1 got about 16 answers to base32 names and then nothing.
+
+The resolver forwards a query for the zone from a new socket, so with a new source port, and with a new ID. It keeps the question as the client wrote it, sends its own EDNS(0) size of 1232 bytes, keeps the order of the answer's records except within an A or AAAA set when `shuffle` is on, and truncates an answer larger than the client accepts. It answers SERVFAIL when the tunnel server does not answer within `timeout`. It serves UDP only.
 
 ## Scenarios
 
@@ -131,8 +156,16 @@ The report names the profile after the file, without its extension. `lab profile
 | `anytls-ech` | tunnel | AnyTLS with a Chrome uTLS hello and ECH. |
 | `group-failover` | group | A fallback group of `hy2-gecko` on exit 1 and `anytls-ech` on exit 2; exit 1 is cut during the run. |
 | `house` | house | A real client configuration (`--house`) with its exits moved into the lab; its first exit is cut during the run. |
+| `dnstunnel` | tunnel | Pasadizo's DNS tunnel through the lab's resolver to the first exit, with dnstt's base32 names and TXT answers. |
+| `dnstunnel-alphabet` | tunnel | The DNS tunnel with the alphabet `v9u8t0s1rqponmlkjihgfedcba765432`, which holds 0, 1, 8 and 9, so its names do not look like base32. |
 
 In a tunnel scenario, a Pasadizo server runs in the server namespace and a Pasadizo client in the client namespace; the probe goes through the client's mixed inbound. The example configurations are in `configs/scenarios/`; the certificates, the ECH key pair and the passwords are made for each run.
+
+In the two DNS-tunnel scenarios the Pasadizo client never talks to the exit: its only peer is the resolver at 198.18.2.53, which forwards the tunnel zone to the server on the first exit. The run makes a new Noise key pair for the server each time. A DNS tunnel carries tens of KB/s and its handshake takes seconds, so these scenarios download 512 KiB and upload 64 KiB instead of 16 and 8 MiB, and their checks wait up to 30 seconds (60 for a transfer) instead of 4 to 15. The rates are still measured over 8 seconds. While they run, the resolver counts as a tunnel endpoint, so their flows to it are not counted as leaving the tunnel.
+
+```sh
+./lab run -p dns-only -p dns-only-tci -s dnstunnel -s dnstunnel-alphabet
+```
 
 The `house` scenario reads the configuration at run time from the path given and never stores it. It points every Hysteria 2, AnyTLS, Trojan and Shadowsocks outbound at a lab exit, builds a matching server from the outbound's own password and TLS settings with a new certificate and new ECH keys, replaces outbounds it cannot stand up with a stub that always fails (so the groups that name them still load), drops rule sets and settings that need the real host (interfaces, bind addresses, `experimental`), and reports what it changed.
 
@@ -159,7 +192,7 @@ Each scenario runs these checks:
 - **Download** and **upload** are in Mbit/s, measured from the first byte; an outcome word (`timeout`, `reset`, `eof`, `error`) stands in for a rate that could not be measured.
 - **Stalls** counts gaps of more than 500 ms in a transfer.
 - **Checks as expected** compares each outcome with what the profile should do to it. Without a tunnel, a blocked name should time out (or reset, if the profile resets), a grey name should be cut, a mismatched one should end in `eof` and a forged DNS answer should be `forged`. Through a tunnel every check should succeed: the filter should see nothing it can act on.
-- **Left the tunnel** counts new flows from the client to any address but the exits while a tunnel ran. Anything above zero means traffic went `direct`.
+- **Left the tunnel** counts new flows from the client to any address but the exits (and the resolver, in a DNS-tunnel scenario) while a tunnel ran. Anything above zero means traffic went `direct`.
 - **Failover** is the time from the cut to the start of the first request that succeeded after the last failure, or `never` when the group did not recover before the watch ended.
 
 Each scenario's section also gives the packets that the filter's connection tracking found invalid while it ran; a profile with the router's `drop_invalid` dropped them. A carrier that fakes TCP must keep this at zero.

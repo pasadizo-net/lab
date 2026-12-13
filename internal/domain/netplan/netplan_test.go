@@ -92,7 +92,8 @@ func TestRuleset(t *testing.T) {
 		"ct mark 0x2 drop",
 		"ct mark 0x1 accept",
 		`ct mark 0x3 iifname "fs" accept`,
-		"ip saddr 10.79.1.2 ip daddr != { 198.18.1.1, ",
+		"elements = { 198.18.1.1, ",
+		"ip saddr 10.79.1.2 ip daddr != @endpoints ct state new counter name leaked",
 		"queue num 0 bypass",
 	} {
 		if !strings.Contains(r, w) {
