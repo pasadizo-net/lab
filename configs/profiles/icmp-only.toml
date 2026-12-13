@@ -1,0 +1,7 @@
+extends = "zitel"
+description = "The Zi-tel line on a route that passes only ICMP (net4people #676, October 2026): TCP and UDP flows are cut after 6 packets, other IP protocols are dropped, and ICMP towards the client is capped at 50,000 packets a second."
+
+[icmp_only]
+enabled = true
+flow_packets = 6
+down_pps = 50000

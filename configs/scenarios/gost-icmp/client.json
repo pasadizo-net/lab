@@ -1,0 +1,16 @@
+{
+  "log": {"level": "warn"},
+  "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": {{.MixedPort}}}],
+  "outbounds": [
+    {
+      "type": "gost",
+      "tag": "gost-icmp",
+      "server": "{{index .Exits 0}}",
+      "username": "lab",
+      "password": "{{.Password}}",
+      "transport": "icmp",
+      "tls": {"enabled": true, "server_name": "{{.ServerName}}", "certificate_path": "{{.CAPath}}"}
+    }
+  ],
+  "route": {"final": "gost-icmp"}
+}

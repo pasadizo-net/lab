@@ -254,6 +254,11 @@ func writeProfile(b *strings.Builder, p profile.Profile) {
 		rules = append(rules, "shutdown allowlist: DNS and TLS on 443 to "+strings.Join(p.Allowlist.Names, ", "))
 	}
 
+	if only := p.ICMPOnly; only.Enabled {
+		rules = append(rules, fmt.Sprintf("only ICMP passes: TCP and UDP flows cut after %d packets, "+
+			"ICMP towards the client capped at %d packets a second", only.FlowPackets, only.DownPPS))
+	}
+
 	if len(rules) == 0 {
 		rules = append(rules, "none")
 	}

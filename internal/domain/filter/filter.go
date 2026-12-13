@@ -75,6 +75,7 @@ const (
 	KindAllowlistDrop  Kind = "allowlist-drop"
 	KindDNSOnlyDrop    Kind = "dns-only-drop"
 	KindBase32Cut      Kind = "base32-cut"
+	KindICMPOnlyCut    Kind = "icmp-only-cut"
 )
 
 const (
@@ -269,6 +270,10 @@ func (e *Engine) Packet(now time.Time, dir Direction, raw []byte) (Verdict, [][]
 		return Verdict{Accept: false, Mark: MarkBlock}, nil
 	}
 
+	if only := e.cfg.Profile.ICMPOnly; only.Enabled && f.key.server.Port() != dnsPort {
+		return e.icmpOnly(now, f, only.FlowPackets), nil
+	}
+
 	if p.Proto == packet.ProtoTCP {
 		return e.tcp(now, dir, f, p)
 	}
@@ -316,6 +321,19 @@ func (e *Engine) Tick(now time.Time) [][]byte {
 	e.stats.Injected += uint64(len(out))
 
 	return out
+}
+
+// icmpOnly lets a TCP or UDP flow send limit packets, both directions
+// counted, and cuts it after them. The flow stays in the queue until then,
+// so that every packet is counted.
+func (e *Engine) icmpOnly(now time.Time, f *flow, limit int) Verdict {
+	if f.packets <= limit {
+		return Verdict{Accept: true, Mark: MarkNone}
+	}
+
+	v, _ := e.block(now, f, KindICMPOnlyCut, fmt.Sprintf("after %d packets", limit))
+
+	return v
 }
 
 func (e *Engine) inject(out [][]byte) [][]byte {

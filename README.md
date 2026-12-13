@@ -43,6 +43,7 @@ just build                       # or: go build -o lab ./cmd/lab
 | `--profile-file` | | A profile in a TOML file; it may extend a built-in profile. |
 | `--scenario`, `-s` | `direct`, `hy2-gecko`, `anytls-ech` | A scenario; repeat it for several. |
 | `--pasadizo` | `pasadizo` | The Pasadizo binary. |
+| `--gost` | | The [gost](https://github.com/go-gost/gost) v3 binary, for the `gost-icmp` scenario. |
 | `--out`, `-o` | `runs` | The directory for the reports. |
 | `--house` | | The client configuration of a real Pasadizo client, for the `house` scenario. |
 | `--house-outbound` | | Send the probe to this outbound or group of the house configuration instead of its route. |
@@ -85,6 +86,7 @@ A profile is a TOML document in `configs/profiles/`. One may extend another and 
 | `shutdown-allowlist` | A shutdown: only DNS, and TLS on TCP 443 to an allowed name, pass. |
 | `dns-only` | The harshest shutdown: only DNS to the lab's resolver passes, on UDP and TCP port 53. DNS to any other address is dropped too. |
 | `dns-only-tci` | `dns-only`, with the base32 rule reported from TCI in November 2026 (see below). |
+| `icmp-only` | `zitel` on a route that passes only ICMP, as reported in October 2026 ([net4people #676](https://github.com/net4people/bbs/issues/676)): each TCP or UDP flow but DNS is cut after six packets, both directions counted, other IP protocols are dropped, and ICMP towards the client is capped at 50,000 packets a second. |
 | `zitel-filtered` | `zitel` with the server-name filter, the grey range, forged DNS and the mismatch rule together. |
 
 A profile file has these tables; any key left out keeps the parent's value:
@@ -119,7 +121,7 @@ masquerade = true
 drop_invalid = true
 ```
 
-The report names the profile after the file, without its extension. `lab profiles` lists the built-in profiles, and the files in `configs/profiles/` show every table (`sni`, `mismatch`, `dns`, `fully_encrypted`, `allowlist`, `dns_only`).
+The report names the profile after the file, without its extension. `lab profiles` lists the built-in profiles, and the files in `configs/profiles/` show every table (`sni`, `mismatch`, `dns`, `fully_encrypted`, `allowlist`, `dns_only`, `icmp_only`).
 
 The DNS tables of a profile:
 
@@ -154,12 +156,15 @@ The resolver forwards a query for the zone from a new socket, so with a new sour
 | `hy2` | tunnel | Hysteria 2 without obfuscation, so its QUIC Initial and server name are readable. |
 | `hy2-faketcp` | tunnel | Hysteria 2 with Gecko over fake TCP (`fake_tcp`): each QUIC datagram is one segment of a TCP connection that the kernel opened. Needs a Pasadizo with `fake_tcp`. |
 | `anytls-ech` | tunnel | AnyTLS with a Chrome uTLS hello and ECH. |
+| `icmp-tunnel` | tunnel | Pasadizo's `icmp-tunnel` carrier over ICMP echo, with FEC on lossy lines. |
+| `icmp-tunnel-nofec` | tunnel | `icmp-tunnel` with FEC off, so loss is repaired by retransmission only. |
+| `gost-icmp` | tunnel | Pasadizo's `gost` outbound with the `icmp` transport (QUIC over ICMP echo) to a gost v3 service with TLS; needs `--gost`. The kernel's echo replies are off in the server namespace while it runs, as gost asks. |
 | `group-failover` | group | A fallback group of `hy2-gecko` on exit 1 and `anytls-ech` on exit 2; exit 1 is cut during the run. |
 | `house` | house | A real client configuration (`--house`) with its exits moved into the lab; its first exit is cut during the run. |
 | `dnstunnel` | tunnel | Pasadizo's DNS tunnel through the lab's resolver to the first exit, with dnstt's base32 names and TXT answers. |
 | `dnstunnel-alphabet` | tunnel | The DNS tunnel with the alphabet `v9u8t0s1rqponmlkjihgfedcba765432`, which holds 0, 1, 8 and 9, so its names do not look like base32. |
 
-In a tunnel scenario, a Pasadizo server runs in the server namespace and a Pasadizo client in the client namespace; the probe goes through the client's mixed inbound. The example configurations are in `configs/scenarios/`; the certificates, the ECH key pair and the passwords are made for each run.
+In a tunnel scenario, a Pasadizo server (or gost, for `gost-icmp`) runs in the server namespace and a Pasadizo client in the client namespace; the probe goes through the client's mixed inbound. The example configurations are in `configs/scenarios/`; the certificates, the ECH key pair and the passwords are made for each run.
 
 In the two DNS-tunnel scenarios the Pasadizo client never talks to the exit: its only peer is the resolver at 198.18.2.53, which forwards the tunnel zone to the server on the first exit. The run makes a new Noise key pair for the server each time. A DNS tunnel carries tens of KB/s and its handshake takes seconds, so these scenarios download 512 KiB and upload 64 KiB instead of 16 and 8 MiB, and their checks wait up to 30 seconds (60 for a transfer) instead of 4 to 15. The rates are still measured over 8 seconds. While they run, the resolver counts as a tunnel endpoint, so their flows to it are not counted as leaving the tunnel.
 

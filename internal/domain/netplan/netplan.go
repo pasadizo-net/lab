@@ -167,6 +167,34 @@ func (p Plan) Setup(prof profile.Profile) []Command {
 	out = append(out, p.links()...)
 	out = append(out, p.Line(prof)...)
 	out = append(out, Command{NS: p.Filter, Argv: []string{"nft", "-f", "-"}, Stdin: p.Ruleset(prof)})
+	out = append(out, p.ICMPOnly(prof)...)
+
+	return out
+}
+
+// ICMPOnly returns the rules of the icmp_only regime that the kernel applies:
+// every IP protocol but TCP, UDP and ICMP is dropped, and ICMP towards the
+// client is capped at the profile's packet rate, all types together. The
+// filter program cuts TCP and UDP flows.
+func (p Plan) ICMPOnly(prof profile.Profile) []Command {
+	only := prof.ICMPOnly
+	if !only.Enabled {
+		return nil
+	}
+
+	out := []Command{
+		cmd(p.Filter, "nft", "add", "rule", "inet", "pzlab", "forward",
+			"meta", "l4proto", "!=", "{", "tcp,", "udp,", "icmp", "}", "counter", "drop"),
+	}
+
+	if only.DownPPS > 0 {
+		// A tenth of a second of the rate may pass at once.
+		burst := max(only.DownPPS/10, 1) //nolint:mnd // a tenth of a second
+		out = append(out, cmd(p.Filter, "nft", "add", "rule", "inet", "pzlab", "forward",
+			"iifname", FilterServerLink, "meta", "l4proto", "icmp",
+			"limit", "rate", "over", strconv.Itoa(only.DownPPS)+"/second", "burst", strconv.Itoa(burst), "packets",
+			"counter", "drop"))
+	}
 
 	return out
 }

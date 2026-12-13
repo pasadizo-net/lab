@@ -50,12 +50,17 @@ const (
 // ErrHouseMissing means the house scenario was asked for without --house.
 var ErrHouseMissing = errors.New("runner: the house scenario needs --house <path to the client config>")
 
+// ErrGostMissing means a gost scenario was asked for without --gost.
+var ErrGostMissing = errors.New("runner: a gost scenario needs --gost <path to the gost v3 binary>")
+
 // Options set up a run.
 type Options struct {
 	Profiles  []profile.Profile
 	Scenarios []scenario.Scenario
 	// Pasadizo is the Pasadizo binary.
 	Pasadizo string
+	// Gost is the gost v3 binary, for the scenarios whose server is gost.
+	Gost string
 	// Out is the directory the reports go to.
 	Out string
 	// House is the path of the house's client configuration, read at run
@@ -83,7 +88,14 @@ func Run(ctx context.Context, opts Options) ([]string, error) {
 		return nil, fmt.Errorf("runner: pasadizo binary: %w", err)
 	}
 
-	r := &runner{opts: opts, self: self, pasadizo: pasadizo, plan: netplan.Default()}
+	r := &runner{opts: opts, self: self, pasadizo: pasadizo, gost: "", plan: netplan.Default()}
+
+	if needsGost(opts.Scenarios) {
+		r.gost, err = exec.LookPath(opts.Gost)
+		if err != nil {
+			return nil, fmt.Errorf("runner: gost binary: %w", err)
+		}
+	}
 
 	var dirs []string
 
@@ -113,6 +125,10 @@ func preflight(opts Options) error {
 		}
 	}
 
+	if needsGost(opts.Scenarios) && opts.Gost == "" {
+		return ErrGostMissing
+	}
+
 	err := sandbox.CheckIsolated()
 	if err != nil {
 		return fmt.Errorf("runner: %w", err)
@@ -121,10 +137,22 @@ func preflight(opts Options) error {
 	return nil
 }
 
+// needsGost reports whether a scenario's server is gost.
+func needsGost(scenarios []scenario.Scenario) bool {
+	for _, s := range scenarios {
+		if s.Server == scenario.ServerGost {
+			return true
+		}
+	}
+
+	return false
+}
+
 type runner struct {
 	opts     Options
 	self     string
 	pasadizo string
+	gost     string
 	plan     netplan.Plan
 }
 

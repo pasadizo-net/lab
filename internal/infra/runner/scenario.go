@@ -94,7 +94,7 @@ func (r *runner) runScenario(ctx context.Context, e env, s scenario.Scenario, ou
 
 	dir := filepath.Join(e.dir, s.Name)
 
-	stop, err := r.startPasadizo(ctx, dir, p)
+	stop, err := r.startPasadizo(ctx, dir, s.Server, p)
 	if err != nil {
 		return err
 	}
@@ -270,8 +270,10 @@ func secret() string {
 }
 
 // startPasadizo checks both configurations, then starts the server and the
-// client. The returned function stops them.
-func (r *runner) startPasadizo(ctx context.Context, dir string, p pair) (func(), error) {
+// client. The returned function stops them. A gost server is started with
+// the kernel's echo replies off in the server namespace, as gost's ICMP
+// tunnel asks of its host; they are on again when it stops.
+func (r *runner) startPasadizo(ctx context.Context, dir string, kind scenario.Server, p pair) (func(), error) {
 	err := os.MkdirAll(dir, dirMode)
 	if err != nil {
 		return nil, fmt.Errorf("runner: %w", err)
@@ -284,21 +286,45 @@ func (r *runner) startPasadizo(ctx context.Context, dir string, p pair) (func(),
 		return nil, fmt.Errorf("runner: %w", err)
 	}
 
-	for _, path := range []string{serverPath, clientPath} {
+	checks := []string{serverPath, clientPath}
+	serverName, serverArgv := "pasadizo-server", []string{r.pasadizo, "run", "-c", serverPath}
+
+	if kind == scenario.ServerGost {
+		checks = []string{clientPath}
+		serverName = "gost-server"
+		serverArgv = []string{r.gost, "-C", serverPath}
+
+		_, err = shell.Run(ctx, echoReplies(r.plan.Server, false))
+		if err != nil {
+			return nil, err //nolint:wrapcheck // shell names the command
+		}
+	}
+
+	for _, path := range checks {
 		_, err = shell.Run(ctx, cmdIn("", r.pasadizo, "check", "-c", path))
 		if err != nil {
 			return nil, err //nolint:wrapcheck // shell names the command
 		}
 	}
 
-	server, err := r.startOne(ctx, "pasadizo-server", r.plan.Server, serverPath, filepath.Join(dir, "server.log"))
+	restore := func() {
+		if kind == scenario.ServerGost {
+			_, _ = shell.Run(context.WithoutCancel(ctx), echoReplies(r.plan.Server, true))
+		}
+	}
+
+	server, err := r.startOne(ctx, serverName, r.plan.Server, serverArgv, filepath.Join(dir, "server.log"))
 	if err != nil {
+		restore()
+
 		return nil, err
 	}
 
-	client, err := r.startOne(ctx, "pasadizo-client", r.plan.Client, clientPath, filepath.Join(dir, "client.log"))
+	client, err := r.startOne(ctx, "pasadizo-client", r.plan.Client, []string{r.pasadizo, "run", "-c", clientPath},
+		filepath.Join(dir, "client.log"))
 	if err != nil {
 		server.Stop()
+		restore()
 
 		return nil, err
 	}
@@ -306,11 +332,23 @@ func (r *runner) startPasadizo(ctx context.Context, dir string, p pair) (func(),
 	return func() {
 		client.Stop()
 		server.Stop()
+		restore()
 	}, nil
 }
 
-func (r *runner) startOne(ctx context.Context, name, ns, cfg, log string) (*shell.Proc, error) {
-	p, err := shell.Start(ctx, name, ns, []string{r.pasadizo, "run", "-c", cfg}, log, "")
+// echoReplies returns the command that turns the kernel's answers to echo
+// requests on or off in namespace ns.
+func echoReplies(ns string, on bool) netplan.Command {
+	ignore := "1"
+	if on {
+		ignore = "0"
+	}
+
+	return cmdIn(ns, "sysctl", "-q", "-w", "net.ipv4.icmp_echo_ignore_all="+ignore)
+}
+
+func (r *runner) startOne(ctx context.Context, name, ns string, argv []string, log string) (*shell.Proc, error) {
+	p, err := shell.Start(ctx, name, ns, argv, log, "")
 	if err != nil {
 		return nil, err //nolint:wrapcheck // shell names the process
 	}

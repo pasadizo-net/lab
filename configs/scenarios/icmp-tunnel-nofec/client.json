@@ -1,0 +1,14 @@
+{
+  "log": {"level": "warn"},
+  "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": {{.MixedPort}}}],
+  "outbounds": [
+    {
+      "type": "icmp-tunnel",
+      "tag": "icmp",
+      "server": "{{index .Exits 0}}",
+      "password": "{{.Password}}",
+      "disable_fec": true
+    }
+  ],
+  "route": {"final": "icmp"}
+}

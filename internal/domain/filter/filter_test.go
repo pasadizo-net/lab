@@ -536,6 +536,41 @@ func TestPlainHTTPPassesAfterFirstSegment(t *testing.T) {
 	}
 }
 
+func TestICMPOnlyCutsFlowsAfterSixPackets(t *testing.T) {
+	t.Parallel()
+
+	e := engine(t, "icmp-only", nil)
+	syn(e, web, t0)
+
+	// Two of six are the handshake; the hello is cut in the middle, as a
+	// plain TCP socket stalled after a few kilobytes in the report.
+	h := hello(t, "www.allowed.example")
+	verdicts, _ := send(e, web, t0, h, 100, 100, 100, 100, 100)
+
+	for i, v := range verdicts[:4] {
+		if !v.Accept || v.Mark != filter.MarkNone {
+			t.Fatalf("packet %d cut early: %+v", i+3, v)
+		}
+	}
+
+	if v := verdicts[4]; v.Accept || v.Mark != filter.MarkBlock {
+		t.Fatalf("seventh packet not cut: %+v", v)
+	}
+
+	if kinds(e)[filter.KindICMPOnlyCut] != 1 {
+		t.Fatalf("events %v", kinds(e))
+	}
+
+	// DNS is left alone.
+	dns := netip.MustParseAddrPort("198.18.2.53:53")
+	for i := range 10 {
+		v, _ := e.Packet(t0, filter.Up, packet.BuildUDP(client, dns, []byte{byte(i)}))
+		if !v.Accept {
+			t.Fatalf("DNS query %d dropped: %+v", i, v)
+		}
+	}
+}
+
 func TestDNSOnly(t *testing.T) {
 	t.Parallel()
 

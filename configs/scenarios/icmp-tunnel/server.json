@@ -1,0 +1,12 @@
+{
+  "log": {"level": "warn"},
+  "inbounds": [
+    {
+      "type": "icmp-tunnel",
+      "tag": "icmp-in",
+      "listen": "{{index .Exits 0}}",
+      "password": "{{.Password}}"
+    }
+  ],
+  "outbounds": [{"type": "direct", "tag": "direct"}]
+}

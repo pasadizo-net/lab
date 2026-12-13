@@ -14,10 +14,10 @@ import (
 )
 
 const (
+	echoCheck  = "echo"
 	httpsCheck = "https"
 	sniBlocked = "sni-blocked"
 	dnsForged  = "dns-forged"
-	echoCheck  = "echo"
 	greyOK     = "sni-grey-allowed"
 	testURL    = "http://198.18.2.1/204"
 )
@@ -63,6 +63,10 @@ func TestExpectDirect(t *testing.T) {
 		"dns-only": {
 			echoCheck: scenario.Timeout, httpsCheck: scenario.Timeout, sniBlocked: scenario.Timeout,
 			greyOK: scenario.Timeout, dnsForged: scenario.OK,
+		},
+		"icmp-only": {
+			echoCheck: scenario.OK, httpsCheck: scenario.Timeout, sniBlocked: scenario.Timeout,
+			"download": scenario.Timeout, dnsForged: scenario.OK,
 		},
 		"shutdown-allowlist": {
 			echoCheck: scenario.Timeout, httpsCheck: scenario.OK, sniBlocked: scenario.Timeout,
