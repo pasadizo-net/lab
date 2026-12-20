@@ -8,7 +8,7 @@ require (
 	github.com/mdlayher/netlink v1.11.2
 	github.com/pasadizo-net/pasadizo v1.15.0-alpha.16-pasadizo.21
 	github.com/pelletier/go-toml/v2 v2.4.3
-	github.com/urfave/cli/v3 v3.14.0
+	github.com/urfave/cli/v3 v3.15.2
 	golang.org/x/crypto v0.61.0
 	golang.org/x/net v0.65.0
 )
