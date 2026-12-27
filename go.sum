@@ -17,12 +17,12 @@ github.com/mdlayher/socket v0.8.0 h1:1lIVvHAs3sT623kPkPDa+I0nLVusskwnpWzp6ZUcNyc
 github.com/mdlayher/socket v0.8.0/go.mod h1:EhNb63aXqexVoTJDblxvDOSuIGIJinC4H5ZktnaJ6Rk=
 github.com/metacubex/utls v1.9.0-alpha.1 h1:0tE4Pi5eoGnhEvS+ZZvVhEpZh5Ugo2nDQM+69g4SFaM=
 github.com/metacubex/utls v1.9.0-alpha.1/go.mod h1:kncGGVhFaoGn5M3pFe3SXhZCzsbCJayNOH4UEqTKTko=
-github.com/pasadizo-net/pasadizo v1.15.0-alpha.16-pasadizo.21 h1:nqR9Q4UgwwUt4nxsbc+xDpOBgAuEsHeLIearhf8dImk=
-github.com/pasadizo-net/pasadizo v1.15.0-alpha.16-pasadizo.21/go.mod h1:1ilohkSfQnXMF0F2UZs4uFAyTC0jCeTRUg35n5HqGTs=
+github.com/pasadizo-net/pasadizo v1.15.0-alpha.16-pasadizo.24 h1:UmyG+0IXHf3ZhwcAoE8LB1DzOQb5gDc8b65sMfVyW+g=
+github.com/pasadizo-net/pasadizo v1.15.0-alpha.16-pasadizo.24/go.mod h1:xo6A7VI8uvlb0mMWxJQY4vTd9TnZf8ZaUZQ8i3RiiYk=
 github.com/pelletier/go-toml/v2 v2.4.3 h1:GTRvJQutkOSftxIFD5xw9aepkYNuPWmVJpffdDPYVpY=
 github.com/pelletier/go-toml/v2 v2.4.3/go.mod h1:2gIqNv+qfxSVS7cM2xJQKtLSTLUE9V8t9Stt+h56mCY=
-github.com/sagernet/sing v0.9.7-0.20261130041551-abc96ebc087c h1:PQCX8Y6O6Q4rGYfOzEXtvBAkRU9L0sZzlncM0g32eO8=
-github.com/sagernet/sing v0.9.7-0.20261130041551-abc96ebc087c/go.mod h1:K3Owt3xPhHugvlnlPPxZJ/exXdaJfEPOTNorGk4AXjo=
+github.com/sagernet/sing v0.9.7-0.20261214002422-703a6b8c4579 h1:uoSZWhaRJGxQiJMwKIBXkh6sIhZoAFF4A+wFUWmDVu0=
+github.com/sagernet/sing v0.9.7-0.20261214002422-703a6b8c4579/go.mod h1:K3Owt3xPhHugvlnlPPxZJ/exXdaJfEPOTNorGk4AXjo=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/urfave/cli/v3 v3.14.0 h1:a8414NQlHJs0c/iBsulKLzlES0n/lEAskbL2LKpU4/s=
